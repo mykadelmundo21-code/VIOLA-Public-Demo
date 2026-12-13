@@ -1,17 +1,21 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import AiDraftEnhancer from "../../components/AiDraftEnhancer";
+import ViolationEvidenceGallery from "../../components/ViolationEvidenceGallery";
+import Pagination from "../../components/Pagination";
+import usePagination from "../../hooks/usePagination";
+import { GUIDANCE_INTERVENTION_TYPES } from "./interventionTypes";
 
-type InterventionStatus =
-  | "active"
-  | "scheduled"
-  | "completed";
+type InterventionStatus = "active" | "scheduled" | "completed";
 
 type Intervention = {
-  id: number;
-  violationId: number;
+  id: string;
+  enrollmentId?: string | null;
+  violationId: string;
   studentId: string;
   studentName: string;
   gradeLevel: string;
   section: string;
+  schoolYear?: string | null;
   violationType: string;
   interventionType: string;
   reason: string | null;
@@ -25,59 +29,39 @@ type Intervention = {
 };
 
 type HistoryRecord = {
-  id: number;
+  id: string;
   oldValues: Record<string, unknown> | null;
   newValues: Record<string, unknown> | null;
   modifiedBy: string;
   modifiedAt: string | null;
 };
 
-const API_BASE_URL =
-  import.meta.env.VITE_API_URL ||
-  "http://127.0.0.1:8000/api";
+import { API_BASE_URL } from "../../config/api";
 
 function getAuthToken(): string | null {
   return (
-    localStorage.getItem("viola_token") ||
-    sessionStorage.getItem("viola_token")
+    localStorage.getItem("viola_token") || sessionStorage.getItem("viola_token")
   );
 }
 
-function normalizeString(
-  value: unknown,
-): string {
-  if (
-    value === null ||
-    value === undefined
-  ) {
+function normalizeString(value: unknown): string {
+  if (value === null || value === undefined) {
     return "";
   }
 
   return String(value);
 }
 
-function normalizeNullableString(
-  value: unknown,
-): string | null {
-  if (
-    value === null ||
-    value === undefined ||
-    value === ""
-  ) {
+function normalizeNullableString(value: unknown): string | null {
+  if (value === null || value === undefined || value === "") {
     return null;
   }
 
   return String(value);
 }
 
-function normalizeStatus(
-  value: unknown,
-): InterventionStatus {
-  if (
-    value === "active" ||
-    value === "scheduled" ||
-    value === "completed"
-  ) {
+function normalizeStatus(value: unknown): InterventionStatus {
+  if (value === "active" || value === "scheduled" || value === "completed") {
     return value;
   }
 
@@ -85,99 +69,59 @@ function normalizeStatus(
 }
 
 function normalizeIntervention(
-  value: Partial<Intervention> &
-    Record<string, unknown>,
+  value: Partial<Intervention> & Record<string, unknown>,
 ): Intervention {
   return {
-    id: Number(value.id || 0),
+    id: normalizeString(value.id),
 
-    violationId: Number(
-      value.violationId ??
-        value.violation_id ??
-        0,
+    enrollmentId: normalizeNullableString(
+      value.enrollmentId ?? value.enrollment_id,
     ),
 
-    studentId: normalizeString(
-      value.studentId ??
-        value.student_id,
-    ),
+    violationId: normalizeString(value.violationId ?? value.violation_id),
+
+    studentId: normalizeString(value.studentId ?? value.student_id),
 
     studentName:
-      normalizeString(
-        value.studentName ??
-          value.student_name,
-      ) || "Unknown Student",
+      normalizeString(value.studentName ?? value.student_name) ||
+      "Unknown Student",
 
-    gradeLevel:
-      normalizeString(
-        value.gradeLevel ??
-          value.grade_level,
-      ) || "—",
+    gradeLevel: normalizeString(value.gradeLevel ?? value.grade_level) || "—",
 
-    section:
-      normalizeString(
-        value.section,
-      ) || "—",
+    section: normalizeString(value.section) || "—",
+
+    schoolYear: normalizeNullableString(value.schoolYear ?? value.school_year),
 
     violationType:
-      normalizeString(
-        value.violationType ??
-          value.violation_type,
-      ) || "Unknown Violation",
+      normalizeString(value.violationType ?? value.violation_type) ||
+      "Unknown Violation",
 
     interventionType:
-      normalizeString(
-        value.interventionType ??
-          value.intervention_type,
-      ) || "Other",
+      normalizeString(value.interventionType ?? value.intervention_type) ||
+      "Other",
 
-    reason: normalizeNullableString(
-      value.reason,
+    reason: normalizeNullableString(value.reason),
+
+    startDate: normalizeString(value.startDate ?? value.start_date),
+
+    followUpDate: normalizeNullableString(
+      value.followUpDate ?? value.follow_up_date,
     ),
-
-    startDate:
-      normalizeString(
-        value.startDate ??
-          value.start_date,
-      ),
-
-    followUpDate:
-      normalizeNullableString(
-        value.followUpDate ??
-          value.follow_up_date,
-      ),
 
     assignedTo:
-      normalizeString(
-        value.assignedTo ??
-          value.assigned_to,
-      ) || "Guidance",
+      normalizeString(value.assignedTo ?? value.assigned_to) || "Guidance",
 
-    status: normalizeStatus(
-      value.status,
-    ),
+    status: normalizeStatus(value.status),
 
-    notes: normalizeNullableString(
-      value.notes,
-    ),
+    notes: normalizeNullableString(value.notes),
 
-    createdAt:
-      normalizeNullableString(
-        value.createdAt ??
-          value.created_at,
-      ),
+    createdAt: normalizeNullableString(value.createdAt ?? value.created_at),
 
-    updatedAt:
-      normalizeNullableString(
-        value.updatedAt ??
-          value.updated_at,
-      ),
+    updatedAt: normalizeNullableString(value.updatedAt ?? value.updated_at),
   };
 }
 
-function formatStatus(
-  status: InterventionStatus,
-): string {
+function formatStatus(status: InterventionStatus): string {
   if (status === "active") {
     return "Active";
   }
@@ -189,9 +133,7 @@ function formatStatus(
   return "Completed";
 }
 
-function getStatusClass(
-  status: InterventionStatus,
-): string {
+function getStatusClass(status: InterventionStatus): string {
   if (status === "active") {
     return "bg-red-50 text-red-700 dark:bg-red-950/40 dark:text-red-400";
   }
@@ -203,48 +145,31 @@ function getStatusClass(
   return "bg-green-50 text-green-700 dark:bg-green-950/40 dark:text-green-400";
 }
 
-function formatHistoryField(
-  field: string,
-): string {
+function formatHistoryField(field: string): string {
   const labels: Record<string, string> = {
-    intervention_type:
-      "Intervention Type",
+    intervention_type: "Intervention Type",
 
-    reason:
-      "Reason",
+    reason: "Reason",
 
-    start_date:
-      "Start Date",
+    start_date: "Start Date",
 
-    follow_up_date:
-      "Follow-up Date",
+    follow_up_date: "Follow-up Date",
 
-    status:
-      "Status",
+    status: "Status",
 
-    notes:
-      "Notes",
+    notes: "Notes",
   };
 
   return (
     labels[field] ||
     field
       .replaceAll("_", " ")
-      .replace(/\b\w/g, (letter) =>
-        letter.toUpperCase(),
-      )
+      .replace(/\b\w/g, (letter) => letter.toUpperCase())
   );
 }
 
-function formatHistoryValue(
-  field: string,
-  value: unknown,
-): string {
-  if (
-    value === null ||
-    value === undefined ||
-    value === ""
-  ) {
+function formatHistoryValue(field: string, value: unknown): string {
+  if (value === null || value === undefined || value === "") {
     return "—";
   }
 
@@ -262,13 +187,10 @@ function formatHistoryValue(
     }
   }
 
-
   return String(value);
 }
 
-function toInputDate(
-  value: string | null,
-): string {
+function toInputDate(value: string | null): string {
   if (!value) {
     return "";
   }
@@ -279,14 +201,10 @@ function toInputDate(
     return value.slice(0, 10);
   }
 
-  return date
-    .toISOString()
-    .slice(0, 10);
+  return date.toISOString().slice(0, 10);
 }
 
-function formatDateTime(
-  value: string | null,
-): string {
+function formatDateTime(value: string | null): string {
   if (!value) {
     return "—";
   }
@@ -297,690 +215,423 @@ function formatDateTime(
     return value;
   }
 
-  return date.toLocaleString(
-    undefined,
-    {
-      year: "numeric",
-      month: "short",
-      day: "2-digit",
-      hour: "numeric",
-      minute: "2-digit",
-      timeZone: "Asia/Manila",
-    },
-  );
+  return date.toLocaleString("en-US", {
+    year: "numeric",
+    month: "short",
+    day: "2-digit",
+    hour: "numeric",
+    minute: "2-digit",
+    timeZone: "Asia/Manila",
+  });
 }
 
 export default function GuidanceInterventions() {
-  const [interventions, setInterventions] =
-    useState<Intervention[]>([]);
+  const [interventions, setInterventions] = useState<Intervention[]>([]);
 
-  const [search, setSearch] =
-    useState("");
+  const [search, setSearch] = useState("");
 
-  const [statusFilter, setStatusFilter] =
-    useState("All");
+  const [statusFilter, setStatusFilter] = useState("All");
 
-  const [loading, setLoading] =
-    useState(true);
+  const [loading, setLoading] = useState(true);
 
-  const [error, setError] =
-    useState("");
+  const [error, setError] = useState("");
 
-  const [notifyingId, setNotifyingId] =
-    useState<number | null>(null);
+  const [notifyingId, setNotifyingId] = useState<string | null>(null);
 
-  const [notifyMessage, setNotifyMessage] =
-    useState("");
+  const [notifyError, setNotifyError] = useState("");
 
-  const [
-    editingIntervention,
-    setEditingIntervention,
-  ] =
+  const [editingIntervention, setEditingIntervention] =
     useState<Intervention | null>(null);
 
-  const [
-    historyIntervention,
-    setHistoryIntervention,
-  ] =
+  const [historyIntervention, setHistoryIntervention] =
     useState<Intervention | null>(null);
 
-  const [history, setHistory] =
-    useState<HistoryRecord[]>([]);
+  const [history, setHistory] = useState<HistoryRecord[]>([]);
+  const historyPagination = usePagination(history);
 
-  const [historyLoading, setHistoryLoading] =
-    useState(false);
+  const [historyLoading, setHistoryLoading] = useState(false);
 
-  const [historyError, setHistoryError] =
-    useState("");
+  const [historyError, setHistoryError] = useState("");
 
-  const [saving, setSaving] =
-    useState(false);
+  const [saving, setSaving] = useState(false);
 
-  const [editMessage, setEditMessage] =
-    useState("");
+  const [editError, setEditError] = useState("");
 
   const editQueryHandled = useRef(false);
 
-  const fetchInterventions =
-    async () => {
-      setLoading(true);
-      setError("");
+  const fetchInterventions = async () => {
+    setLoading(true);
+    setError("");
+
+    try {
+      const token = getAuthToken();
+
+      if (!token) {
+        throw new Error("No authentication token found. Please log in again.");
+      }
+
+      const response = await fetch(`${API_BASE_URL}/guidance/interventions`, {
+        method: "GET",
+        headers: {
+          Accept: "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+      });
+
+      let result: {
+        data?: unknown;
+        message?: string;
+      } = {};
 
       try {
-        const token =
-          getAuthToken();
+        result = await response.json();
+      } catch {
+        result = {};
+      }
 
-        if (!token) {
-          throw new Error(
-            "No authentication token found. Please log in again.",
-          );
-        }
+      if (response.status === 401) {
+        throw new Error("Your session has expired. Please log in again.");
+      }
 
-        const response =
-          await fetch(
-            `${API_BASE_URL}/guidance/interventions`,
-            {
-              method: "GET",
-              headers: {
-                Accept:
-                  "application/json",
-                Authorization:
-                  `Bearer ${token}`,
-              },
-            },
-          );
+      if (response.status === 403) {
+        throw new Error("You are not authorized to access interventions.");
+      }
 
-        let result: {
-          data?: unknown;
-          message?: string;
-        } = {};
+      if (!response.ok) {
+        throw new Error(result.message || "Failed to load interventions.");
+      }
 
-        try {
-          result =
-            await response.json();
-        } catch {
-          result = {};
-        }
+      const rawData = Array.isArray(result.data) ? result.data : [];
 
-        if (
-          response.status === 401
-        ) {
-          throw new Error(
-            "Your session has expired. Please log in again.",
-          );
-        }
+      const normalized = rawData.map((item) =>
+        normalizeIntervention(item as Record<string, unknown>),
+      );
 
-        if (
-          response.status === 403
-        ) {
-          throw new Error(
-            "You are not authorized to access interventions.",
-          );
-        }
+      setInterventions(normalized);
 
-        if (!response.ok) {
-          throw new Error(
-            result.message ||
-              "Failed to load interventions.",
-          );
-        }
-
-        const rawData =
-          Array.isArray(result.data)
-            ? result.data
-            : [];
-
-        const normalized =
-          rawData.map((item) =>
-            normalizeIntervention(
-              item as Record<
-                string,
-                unknown
-              >,
-            ),
-          );
-
-        setInterventions(
-          normalized,
+      if (!editQueryHandled.current) {
+        const editParam = new URLSearchParams(window.location.search).get(
+          "edit",
         );
 
-        if (!editQueryHandled.current) {
-          const editParam =
-            new URLSearchParams(
-              window.location.search,
-            ).get("edit");
+        if (editParam) {
+          const target = normalized.find((item) => item.id === editParam);
 
-          const editId = Number(editParam);
+          if (target) {
+            editQueryHandled.current = true;
 
-          if (
-            editParam &&
-            Number.isInteger(editId) &&
-            editId > 0
-          ) {
-            const target =
-              normalized.find(
-                (item) =>
-                  item.id === editId,
-              );
+            setEditingIntervention({
+              ...target,
+              startDate: toInputDate(target.startDate),
+              followUpDate: toInputDate(target.followUpDate),
+            });
 
-            if (target) {
-              editQueryHandled.current = true;
-
-              setEditingIntervention({
-                ...target,
-                startDate:
-                  toInputDate(
-                    target.startDate,
-                  ),
-                followUpDate:
-                  toInputDate(
-                    target.followUpDate,
-                  ),
-              });
-
-              window.history.replaceState(
-                {},
-                document.title,
-                window.location.pathname,
-              );
-            }
+            window.history.replaceState(
+              {},
+              document.title,
+              window.location.pathname,
+            );
           }
         }
-      } catch (err) {
-        if (
-          err instanceof TypeError
-        ) {
-          setError(
-            "Unable to connect to the VIOLA server. Make sure the Laravel backend is running.",
-          );
-        } else if (
-          err instanceof Error
-        ) {
-          setError(err.message);
-        } else {
-          setError(
-            "Unable to load interventions.",
-          );
-        }
-      } finally {
-        setLoading(false);
       }
-    };
+    } catch (err) {
+      if (err instanceof TypeError) {
+        setError(
+          "Unable to connect to the VIOLA server. Make sure the Laravel backend is running.",
+        );
+      } else if (err instanceof Error) {
+        setError(err.message);
+      } else {
+        setError("Unable to load interventions.");
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
 
   useEffect(() => {
     fetchInterventions();
   }, []);
 
-  const notifyParent =
-    async (
-      intervention: Intervention,
-    ) => {
-      const token =
-        getAuthToken();
+  const notifyParent = async (intervention: Intervention) => {
+    const token = getAuthToken();
 
-      if (!token) {
-        setNotifyMessage(
-          "Your session has expired. Please log in again.",
-        );
+    if (!token) {
+      setNotifyError("Your session has expired. Please log in again.");
 
-        return;
-      }
+      return;
+    }
 
-      setNotifyingId(
-        intervention.id,
+    setNotifyingId(intervention.id);
+
+    setNotifyError("");
+
+    try {
+      const response = await fetch(
+        `${API_BASE_URL}/guidance/interventions/${encodeURIComponent(intervention.id)}/notify-parent`,
+        {
+          method: "POST",
+          headers: {
+            Accept: "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+        },
       );
 
-      setNotifyMessage("");
+      let result: {
+        message?: string;
+        parent_count?: number;
+      } = {};
 
       try {
-        const response =
-          await fetch(
-            `${API_BASE_URL}/guidance/interventions/${intervention.id}/notify-parent`,
-            {
-              method: "POST",
-              headers: {
-                Accept:
-                  "application/json",
-                Authorization:
-                  `Bearer ${token}`,
-              },
-            },
-          );
-
-        let result: {
-          message?: string;
-          parent_count?: number;
-        } = {};
-
-        try {
-          result =
-            await response.json();
-        } catch {
-          result = {};
-        }
-
-        if (
-          response.status === 401
-        ) {
-          throw new Error(
-            "Your session has expired. Please log in again.",
-          );
-        }
-
-        if (
-          response.status === 403
-        ) {
-          throw new Error(
-            "You are not authorized to notify parents.",
-          );
-        }
-
-        if (!response.ok) {
-          throw new Error(
-            result.message ||
-              "Failed to notify parent.",
-          );
-        }
-
-        setNotifyMessage(
-          result.message ||
-            "Parent notification sent successfully.",
-        );
-
-        setInterventions(
-          (current) => current,
-        );
-      } catch (err) {
-        if (
-          err instanceof TypeError
-        ) {
-          setNotifyMessage(
-            "Unable to connect to the VIOLA server.",
-          );
-        } else if (
-          err instanceof Error
-        ) {
-          setNotifyMessage(
-            err.message,
-          );
-        } else {
-          setNotifyMessage(
-            "Failed to notify parent.",
-          );
-        }
-      } finally {
-        setNotifyingId(null);
-      }
-    };
-
-  const openHistory =
-    async (
-      intervention: Intervention,
-    ) => {
-      const token =
-        getAuthToken();
-
-      if (!token) {
-        setHistoryError(
-          "Your session has expired. Please log in again.",
-        );
-
-        return;
+        result = await response.json();
+      } catch {
+        result = {};
       }
 
-      setHistoryIntervention(
-        intervention,
+      if (response.status === 401) {
+        throw new Error("Your session has expired. Please log in again.");
+      }
+
+      if (response.status === 403) {
+        throw new Error("You are not authorized to notify parents.");
+      }
+
+      if (!response.ok) {
+        throw new Error(result.message || "Failed to notify parent.");
+      }
+
+    } catch (err) {
+      if (err instanceof TypeError) {
+        setNotifyError("Unable to connect to the VIOLA server.");
+      } else if (err instanceof Error) {
+        setNotifyError(err.message);
+      } else {
+        setNotifyError("Failed to notify parent.");
+      }
+    } finally {
+      setNotifyingId(null);
+    }
+  };
+
+  const openHistory = async (intervention: Intervention) => {
+    const token = getAuthToken();
+
+    if (!token) {
+      setHistoryError("Your session has expired. Please log in again.");
+
+      return;
+    }
+
+    setHistoryIntervention(intervention);
+
+    setHistory([]);
+
+    setHistoryError("");
+
+    setHistoryLoading(true);
+
+    try {
+      const response = await fetch(
+        `${API_BASE_URL}/guidance/interventions/${encodeURIComponent(intervention.id)}/history`,
+        {
+          method: "GET",
+          headers: {
+            Accept: "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+        },
       );
 
-      setHistory([]);
-
-      setHistoryError("");
-
-      setHistoryLoading(true);
-
-      try {
-        const response =
-          await fetch(
-            `${API_BASE_URL}/guidance/interventions/${intervention.id}/history`,
-            {
-              method: "GET",
-              headers: {
-                Accept:
-                  "application/json",
-                Authorization:
-                  `Bearer ${token}`,
-              },
-            },
-          );
-
-        let result: {
-          data?: unknown;
-          message?: string;
-        } = {};
-
-        try {
-          result =
-            await response.json();
-        } catch {
-          result = {};
-        }
-
-        if (!response.ok) {
-          throw new Error(
-            result.message ||
-              "Failed to load intervention history.",
-          );
-        }
-
-        const rawHistory =
-          Array.isArray(
-            result.data,
-          )
-            ? result.data
-            : [];
-
-        const normalizedHistory =
-          rawHistory.map(
-            (
-              item: any,
-            ): HistoryRecord => ({
-              id: Number(
-                item.id || 0,
-              ),
-
-              oldValues:
-                item.oldValues ??
-                item.old_values ??
-                null,
-
-              newValues:
-                item.newValues ??
-                item.new_values ??
-                null,
-
-              modifiedBy:
-                normalizeString(
-                  item.modifiedBy ??
-                    item.modified_by,
-                ) ||
-                "Unknown User",
-
-              modifiedAt:
-                normalizeNullableString(
-                  item.modifiedAt ??
-                    item.modified_at,
-                ),
-            }),
-          );
-
-        setHistory(
-          normalizedHistory,
-        );
-      } catch (err) {
-        if (
-          err instanceof TypeError
-        ) {
-          setHistoryError(
-            "Unable to connect to the VIOLA server.",
-          );
-        } else if (
-          err instanceof Error
-        ) {
-          setHistoryError(
-            err.message,
-          );
-        } else {
-          setHistoryError(
-            "Failed to load intervention history.",
-          );
-        }
-      } finally {
-        setHistoryLoading(false);
-      }
-    };
-
-  const saveEdit =
-    async () => {
-      if (
-        !editingIntervention
-      ) {
-        return;
-      }
-
-      const token =
-        getAuthToken();
-
-      if (!token) {
-        setEditMessage(
-          "Your session has expired. Please log in again.",
-        );
-
-        return;
-      }
-
-      setSaving(true);
-      setEditMessage("");
+      let result: {
+        data?: unknown;
+        message?: string;
+      } = {};
 
       try {
-        const payload = {
-          intervention_type:
-            editingIntervention.interventionType.trim(),
+        result = await response.json();
+      } catch {
+        result = {};
+      }
 
-          reason:
-            editingIntervention.reason?.trim() ||
-            null,
+      if (!response.ok) {
+        throw new Error(
+          result.message || "Failed to load intervention history.",
+        );
+      }
 
-          start_date:
-            editingIntervention.startDate,
+      const rawHistory = Array.isArray(result.data) ? result.data : [];
 
-          follow_up_date:
-            editingIntervention.followUpDate ||
-            null,
+      const normalizedHistory = rawHistory.map(
+        (item: any): HistoryRecord => ({
+          id: normalizeString(item.id),
 
-          status:
-            editingIntervention.status,
+          oldValues: item.oldValues ?? item.old_values ?? null,
 
-          notes:
-            editingIntervention.notes?.trim() ||
-            null,
-        };
+          newValues: item.newValues ?? item.new_values ?? null,
 
-        const response =
-          await fetch(
-            `${API_BASE_URL}/guidance/interventions/${editingIntervention.id}`,
-            {
-              method: "PUT",
-              headers: {
-                Accept:
-                  "application/json",
-                "Content-Type":
-                  "application/json",
-                Authorization:
-                  `Bearer ${token}`,
-              },
-              body: JSON.stringify(
-                payload,
-              ),
-            },
-          );
+          modifiedBy:
+            normalizeString(item.modifiedBy ?? item.modified_by) ||
+            "Unknown User",
 
-        let result: {
-          message?: string;
-          data?: unknown;
-          errors?: Record<
-            string,
-            string[]
-          >;
-        } = {};
+          modifiedAt: normalizeNullableString(
+            item.modifiedAt ?? item.modified_at,
+          ),
+        }),
+      );
 
-        try {
-          result =
-            await response.json();
-        } catch {
-          result = {};
-        }
+      setHistory(normalizedHistory);
+    } catch (err) {
+      if (err instanceof TypeError) {
+        setHistoryError("Unable to connect to the VIOLA server.");
+      } else if (err instanceof Error) {
+        setHistoryError(err.message);
+      } else {
+        setHistoryError("Failed to load intervention history.");
+      }
+    } finally {
+      setHistoryLoading(false);
+    }
+  };
 
-        if (
-          response.status === 401
-        ) {
+  const saveEdit = async () => {
+    if (!editingIntervention) {
+      return;
+    }
+
+    const token = getAuthToken();
+
+    if (!token) {
+      setEditError("Your session has expired. Please log in again.");
+
+      return;
+    }
+
+    setSaving(true);
+    setEditError("");
+
+    try {
+      const payload = {
+        intervention_type: editingIntervention.interventionType.trim(),
+
+        reason: editingIntervention.reason?.trim() || null,
+
+        start_date: editingIntervention.startDate,
+
+        follow_up_date: editingIntervention.followUpDate || null,
+
+        status: editingIntervention.status,
+
+        notes: editingIntervention.notes?.trim() || null,
+      };
+
+      const response = await fetch(
+        `${API_BASE_URL}/guidance/interventions/${encodeURIComponent(editingIntervention.id)}`,
+        {
+          method: "PUT",
+          headers: {
+            Accept: "application/json",
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify(payload),
+        },
+      );
+
+      let result: {
+        message?: string;
+        data?: unknown;
+        errors?: Record<string, string[]>;
+      } = {};
+
+      try {
+        result = await response.json();
+      } catch {
+        result = {};
+      }
+
+      if (response.status === 401) {
+        throw new Error("Your session has expired. Please log in again.");
+      }
+
+      if (response.status === 403) {
+        throw new Error("You are not authorized to edit interventions.");
+      }
+
+      if (response.status === 422) {
+        if (result.errors) {
+          const firstError = Object.values(result.errors)[0]?.[0];
+
           throw new Error(
-            "Your session has expired. Please log in again.",
-          );
-        }
-
-        if (
-          response.status === 403
-        ) {
-          throw new Error(
-            "You are not authorized to edit interventions.",
-          );
-        }
-
-        if (
-          response.status === 422
-        ) {
-          if (
-            result.errors
-          ) {
-            const firstError =
-              Object.values(
-                result.errors,
-              )[0]?.[0];
-
-            throw new Error(
-              firstError ||
-                result.message ||
-                "Please check the intervention details.",
-            );
-          }
-
-          throw new Error(
-            result.message ||
+            firstError ||
+              result.message ||
               "Please check the intervention details.",
           );
         }
 
-        if (!response.ok) {
-          throw new Error(
-            result.message ||
-              "Failed to update intervention.",
-          );
-        }
-
-        await fetchInterventions();
-
-        setEditingIntervention(
-          null,
+        throw new Error(
+          result.message || "Please check the intervention details.",
         );
-
-        setEditMessage(
-          result.message ||
-            "Intervention updated successfully.",
-        );
-      } catch (err) {
-        if (
-          err instanceof TypeError
-        ) {
-          setEditMessage(
-            "Unable to connect to the VIOLA server.",
-          );
-        } else if (
-          err instanceof Error
-        ) {
-          setEditMessage(
-            err.message,
-          );
-        } else {
-          setEditMessage(
-            "Failed to update intervention.",
-          );
-        }
-      } finally {
-        setSaving(false);
       }
-    };
 
-  const filteredInterventions =
-    useMemo(() => {
-      const term =
-        search
-          .toLowerCase()
-          .trim();
+      if (!response.ok) {
+        throw new Error(result.message || "Failed to update intervention.");
+      }
 
-      return interventions.filter(
-        (item) => {
-          const studentName =
-            normalizeString(
-              item.studentName,
-            ).toLowerCase();
+      await fetchInterventions();
 
-          const studentId =
-            normalizeString(
-              item.studentId,
-            ).toLowerCase();
+      setEditingIntervention(null);
+    } catch (err) {
+      if (err instanceof TypeError) {
+        setEditError("Unable to connect to the VIOLA server.");
+      } else if (err instanceof Error) {
+        setEditError(err.message);
+      } else {
+        setEditError("Failed to update intervention.");
+      }
+    } finally {
+      setSaving(false);
+    }
+  };
 
-          const violationType =
-            normalizeString(
-              item.violationType,
-            ).toLowerCase();
+  const filteredInterventions = useMemo(() => {
+    const term = search.toLowerCase().trim();
 
-          const interventionType =
-            normalizeString(
-              item.interventionType,
-            ).toLowerCase();
+    return interventions.filter((item) => {
+      const studentName = normalizeString(item.studentName).toLowerCase();
 
-          const matchesSearch =
-            !term ||
-            studentName.includes(
-              term,
-            ) ||
-            studentId.includes(
-              term,
-            ) ||
-            violationType.includes(
-              term,
-            ) ||
-            interventionType.includes(
-              term,
-            );
+      const studentId = normalizeString(item.studentId).toLowerCase();
 
-          const matchesStatus =
-            statusFilter ===
-              "All" ||
-            formatStatus(
-              item.status,
-            ) ===
-              statusFilter;
+      const violationType = normalizeString(item.violationType).toLowerCase();
 
-          return (
-            matchesSearch &&
-            matchesStatus
-          );
-        },
-      );
-    }, [
-      interventions,
-      search,
-      statusFilter,
-    ]);
+      const interventionType = normalizeString(
+        item.interventionType,
+      ).toLowerCase();
 
-  const total =
-    interventions.length;
+      const matchesSearch =
+        !term ||
+        studentName.includes(term) ||
+        studentId.includes(term) ||
+        violationType.includes(term) ||
+        interventionType.includes(term);
 
-  const active =
-    interventions.filter(
-      (item) =>
-        item.status ===
-        "active",
-    ).length;
+      const matchesStatus =
+        statusFilter === "All" || formatStatus(item.status) === statusFilter;
 
-  const scheduled =
-    interventions.filter(
-      (item) =>
-        item.status ===
-        "scheduled",
-    ).length;
+      return matchesSearch && matchesStatus;
+    });
+  }, [interventions, search, statusFilter]);
+  const interventionPagination = usePagination(filteredInterventions);
 
+  const total = interventions.length;
+
+  const active = interventions.filter(
+    (item) => item.status === "active",
+  ).length;
+
+  const scheduled = interventions.filter(
+    (item) => item.status === "scheduled",
+  ).length;
 
   return (
     <div className="space-y-7">
@@ -994,24 +645,23 @@ export default function GuidanceInterventions() {
         </h1>
 
         <p className="mt-2 max-w-3xl text-sm leading-relaxed text-gray-500 dark:text-gray-400">
-          Record and monitor actions taken by
-          Guidance after reviewing student
+          Record and monitor actions taken by Guidance after reviewing student
           violation cases.
         </p>
       </div>
 
-      {notifyMessage && (
-        <div className="rounded-xl border border-gray-200 bg-gray-50 px-5 py-4 dark:border-gray-800 dark:bg-gray-900">
-          <p className="text-sm font-medium text-gray-700 dark:text-gray-200">
-            {notifyMessage}
+      {notifyError && (
+        <div className="rounded-xl border border-red-200 bg-red-50 px-5 py-4 dark:border-red-900/50 dark:bg-red-950/30">
+          <p className="text-sm font-medium text-red-800 dark:text-red-400">
+            {notifyError}
           </p>
         </div>
       )}
 
-      {editMessage && (
-        <div className="rounded-xl border border-green-200 bg-green-50 px-5 py-4 dark:border-green-900/50 dark:bg-green-950/30">
-          <p className="text-sm font-medium text-green-800 dark:text-green-400">
-            {editMessage}
+      {editError && (
+        <div className="rounded-xl border border-red-200 bg-red-50 px-5 py-4 dark:border-red-900/50 dark:bg-red-950/30">
+          <p className="text-sm font-medium text-red-800 dark:text-red-400">
+            {editError}
           </p>
         </div>
       )}
@@ -1022,13 +672,11 @@ export default function GuidanceInterventions() {
             Unable to load interventions
           </p>
 
-          <p className="mt-1 text-sm text-red-700 dark:text-red-300">
-            {error}
-          </p>
+          <p className="mt-1 text-sm text-red-700 dark:text-red-300">{error}</p>
         </div>
       )}
 
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+      <div className="viola-stat-grid grid grid-cols-2 gap-3 sm:grid-cols-2 sm:gap-4 xl:grid-cols-3">
         <div className="rounded-xl border border-gray-200 bg-white p-5 shadow-sm dark:border-gray-800 dark:bg-gray-900">
           <p className="text-sm font-medium text-gray-500 dark:text-gray-400">
             Total Interventions
@@ -1063,16 +711,13 @@ export default function GuidanceInterventions() {
           </p>
 
           <p className="mt-2 text-3xl font-bold text-gray-900 dark:text-white">
-            {loading
-              ? "—"
-              : scheduled}
+            {loading ? "—" : scheduled}
           </p>
 
           <p className="mt-1 text-xs text-amber-600 dark:text-amber-400">
             Upcoming actions
           </p>
         </div>
-
       </div>
 
       <div className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm dark:border-gray-800 dark:bg-gray-900">
@@ -1086,11 +731,7 @@ export default function GuidanceInterventions() {
                 stroke="currentColor"
                 strokeWidth="2"
               >
-                <circle
-                  cx="11"
-                  cy="11"
-                  r="8"
-                />
+                <circle cx="11" cy="11" r="8" />
 
                 <path d="m21 21-4.3-4.3" />
               </svg>
@@ -1098,11 +739,7 @@ export default function GuidanceInterventions() {
               <input
                 type="text"
                 value={search}
-                onChange={(event) =>
-                  setSearch(
-                    event.target.value,
-                  )
-                }
+                onChange={(event) => setSearch(event.target.value)}
                 placeholder="Search student or intervention..."
                 className="w-full rounded-lg border border-gray-300 bg-white py-2.5 pl-10 pr-4 text-sm text-gray-900 outline-none transition placeholder:text-gray-400 focus:border-red-600 focus:ring-2 focus:ring-red-100 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-100 dark:placeholder:text-gray-500 dark:focus:border-red-500 dark:focus:ring-red-950/40"
               />
@@ -1110,73 +747,53 @@ export default function GuidanceInterventions() {
 
             <select
               value={statusFilter}
-              onChange={(event) =>
-                setStatusFilter(
-                  event.target.value,
-                )
-              }
-              className="rounded-lg border border-gray-300 bg-white px-4 py-2.5 text-sm text-gray-700 outline-none focus:border-red-600 focus:ring-2 focus:ring-red-100 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200 dark:focus:border-red-500"
+              onChange={(event) => setStatusFilter(event.target.value)}
+              className="min-h-11 w-full rounded-lg border border-gray-300 bg-white px-4 py-2.5 text-sm text-gray-700 outline-none focus:border-red-600 focus:ring-2 focus:ring-red-100 sm:w-auto dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200 dark:focus:border-red-500"
             >
-              <option value="All">
-                All Status
-              </option>
+              <option value="All">All Status</option>
 
-              <option value="Active">
-                Active
-              </option>
+              <option value="Active">Active</option>
 
-              <option value="Scheduled">
-                Scheduled
-              </option>
+              <option value="Scheduled">Scheduled</option>
 
-              <option value="Completed">
-                Completed
-              </option>
+              <option value="Completed">Completed</option>
             </select>
           </div>
         </div>
 
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[1500px] text-left text-sm">
+        <div className="hidden overflow-x-auto sm:block">
+          <table className="w-full min-w-[1100px] table-fixed text-left text-sm">
+            <colgroup>
+              <col className="w-[17%]" />
+              <col className="w-[22%]" />
+              <col className="w-[16%]" />
+              <col className="w-[10%]" />
+              <col className="w-[9%]" />
+              <col className="w-[10%]" />
+              <col className="w-[16%]" />
+            </colgroup>
             <thead className="bg-gray-50 text-xs uppercase tracking-wider text-gray-500 dark:bg-gray-800/50 dark:text-gray-400">
               <tr>
-                <th className="px-6 py-4 font-semibold">
-                  Student
-                </th>
+                <th className="px-3 py-4 font-semibold xl:px-4">Student</th>
 
-                <th className="px-6 py-4 font-semibold">
-                  Violation
-                </th>
+                <th className="px-3 py-4 font-semibold xl:px-4">Violation</th>
 
-                <th className="px-6 py-4 font-semibold">
-                  Intervention
-                </th>
+                <th className="px-3 py-4 font-semibold xl:px-4">Intervention</th>
 
-                <th className="px-6 py-4 font-semibold">
-                  Follow-up
-                </th>
+                <th className="px-3 py-4 font-semibold xl:px-4">Follow-up</th>
 
-                <th className="px-6 py-4 font-semibold">
-                  Status
-                </th>
+                <th className="px-3 py-4 font-semibold xl:px-4">Status</th>
 
-                <th className="px-6 py-4 font-semibold">
-                  Modified
-                </th>
+                <th className="px-3 py-4 font-semibold xl:px-4">Modified</th>
 
-                <th className="px-6 py-4 text-right font-semibold">
-                  Action
-                </th>
+                <th className="px-3 py-4 text-right font-semibold xl:px-4">Action</th>
               </tr>
             </thead>
 
             <tbody className="divide-y divide-gray-100 dark:divide-gray-800">
               {loading ? (
                 <tr>
-                  <td
-                    colSpan={7}
-                    className="px-6 py-14 text-center"
-                  >
+                  <td colSpan={7} className="px-6 py-14 text-center">
                     <p className="font-semibold text-gray-700 dark:text-gray-200">
                       Loading interventions...
                     </p>
@@ -1186,198 +803,144 @@ export default function GuidanceInterventions() {
                     </p>
                   </td>
                 </tr>
-              ) : filteredInterventions.length >
-                0 ? (
-                filteredInterventions.map(
-                  (item) => {
+              ) : filteredInterventions.length > 0 ? (
+                interventionPagination.pageItems.map((item) => {
+                  const notifying = notifyingId === item.id;
 
-                    const notifying =
-                      notifyingId ===
-                      item.id;
+                  const safeStudentName = item.studentName || "Unknown Student";
 
-                    const safeStudentName =
-                      item.studentName ||
-                      "Unknown Student";
+                  const initials =
+                    safeStudentName
+                      .split(" ")
+                      .filter(Boolean)
+                      .map((name) => name[0])
+                      .slice(0, 2)
+                      .join("")
+                      .toUpperCase() || "US";
 
-                    const initials =
-                      safeStudentName
-                        .split(" ")
-                        .filter(Boolean)
-                        .map(
-                          (name) =>
-                            name[0],
-                        )
-                        .slice(0, 2)
-                        .join("")
-                        .toUpperCase() ||
-                      "US";
-
-                    return (
-                      <tr
-                        key={item.id}
-                        className="transition hover:bg-gray-50 dark:hover:bg-gray-800/50"
-                      >
-                        <td className="px-6 py-4">
-                          <div className="flex items-center gap-3">
-                            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gray-800 text-xs font-bold text-white dark:bg-gray-700">
-                              {initials}
-                            </div>
-
-                            <div>
-                              <p className="font-semibold text-gray-900 dark:text-white">
-                                {safeStudentName}
-                              </p>
-
-                              <p className="mt-0.5 text-xs text-gray-400 dark:text-gray-500">
-                                {item.studentId ||
-                                  "—"}
-                              </p>
-
-                              <p className="mt-0.5 text-xs text-gray-400 dark:text-gray-500">
-                                {item.gradeLevel ||
-                                  "—"}{" "}
-                                -{" "}
-                                {item.section ||
-                                  "—"}
-                              </p>
-                            </div>
+                  return (
+                    <tr
+                      key={item.id}
+                      className="transition hover:bg-gray-50 dark:hover:bg-gray-800/50"
+                    >
+                      <td className="px-3 py-4 xl:px-4">
+                        <div className="flex items-center gap-3">
+                          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gray-800 text-xs font-bold text-white dark:bg-gray-700">
+                            {initials}
                           </div>
-                        </td>
 
-                        <td className="px-6 py-4">
-                          <p className="font-medium text-gray-800 dark:text-gray-200">
-                            {item.violationType ||
-                              "Unknown Violation"}
-                          </p>
-
-                          {item.reason && (
-                            <p className="mt-1 max-w-xs text-xs text-gray-400 dark:text-gray-500">
-                              {item.reason}
+                          <div className="min-w-0">
+                            <p className="font-semibold text-gray-900 dark:text-white">
+                              {safeStudentName}
                             </p>
-                          )}
-                        </td>
 
-                        <td className="px-6 py-4 font-medium text-gray-800 dark:text-gray-200">
-                          {item.interventionType ||
-                            "Other"}
-                        </td>
+                            <p className="mt-0.5 text-xs text-gray-400 dark:text-gray-500">
+                              {item.studentId || "—"}
+                            </p>
 
-                        <td className="px-6 py-4 text-gray-500 dark:text-gray-400">
-                          {item.followUpDate
-                            ? toInputDate(
-                                item.followUpDate,
-                              )
-                            : "—"}
-                        </td>
+                            <p className="mt-0.5 text-xs text-gray-400 dark:text-gray-500">
+                              {item.gradeLevel || "—"} - {item.section || "—"}
+                            </p>
+                          </div>
+                        </div>
+                      </td>
 
+                      <td className="px-3 py-4 xl:px-4">
+                        <p className="break-words font-medium text-gray-800 dark:text-gray-200">
+                          {item.violationType || "Unknown Violation"}
+                        </p>
 
-                        <td className="px-6 py-4">
-                          <span
-                            className={`inline-flex rounded-full px-3 py-1 text-xs font-semibold ${getStatusClass(
-                              item.status,
-                            )}`}
-                          >
-                            {formatStatus(
-                              item.status,
-                            )}
-                          </span>
-                        </td>
+                        {item.reason && (
+                          <p className="mt-1 max-w-xs text-xs text-gray-400 dark:text-gray-500">
+                            {item.reason}
+                          </p>
+                        )}
+                      </td>
 
-                        <td className="px-6 py-4">
-                          <div className="text-xs text-gray-500 dark:text-gray-400">
-                            {item.updatedAt &&
-                            item.createdAt &&
-                            item.updatedAt !==
-                              item.createdAt ? (
-                              <>
-                                <p>
-                                  Modified{" "}
-                                  {formatDateTime(
-                                    item.updatedAt,
-                                  )}
-                                </p>
+                      <td className="break-words px-3 py-4 font-medium text-gray-800 dark:text-gray-200 xl:px-4">
+                        {item.interventionType || "Other"}
+                      </td>
 
-                                <p className="mt-1 text-[11px] text-gray-400 dark:text-gray-500">
-                                  Created{" "}
-                                  {formatDateTime(
-                                    item.createdAt,
-                                  )}
-                                </p>
-                              </>
-                            ) : (
-                              <p>
-                                Not modified
+                      <td className="px-3 py-4 text-gray-500 dark:text-gray-400 xl:px-4">
+                        {item.followUpDate
+                          ? toInputDate(item.followUpDate)
+                          : "—"}
+                      </td>
+
+                      <td className="px-3 py-4 xl:px-4">
+                        <span
+                          className={`inline-flex rounded-full px-3 py-1 text-xs font-semibold ${getStatusClass(
+                            item.status,
+                          )}`}
+                        >
+                          {formatStatus(item.status)}
+                        </span>
+                      </td>
+
+                      <td className="px-3 py-4 xl:px-4">
+                        <div className="text-xs text-gray-500 dark:text-gray-400">
+                          {item.updatedAt &&
+                          item.createdAt &&
+                          item.updatedAt !== item.createdAt ? (
+                            <>
+                              <p>Modified {formatDateTime(item.updatedAt)}</p>
+
+                              <p className="mt-1 text-[11px] text-gray-400 dark:text-gray-500">
+                                Created {formatDateTime(item.createdAt)}
                               </p>
-                            )}
-                          </div>
-                        </td>
+                            </>
+                          ) : (
+                            <p>Not modified</p>
+                          )}
+                        </div>
+                      </td>
 
-                        <td className="px-6 py-4">
-                          <div className="flex flex-wrap justify-end gap-2">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setEditingIntervention(
-                                  {
-                                    ...item,
+                      <td className="px-3 py-4 xl:px-4">
+                        <div className="grid grid-cols-2 gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setEditingIntervention({
+                                ...item,
 
-                                    startDate:
-                                      toInputDate(
-                                        item.startDate,
-                                      ),
+                                startDate: toInputDate(item.startDate),
 
-                                    followUpDate:
-                                      toInputDate(
-                                        item.followUpDate,
-                                      ),
-                                  },
-                                )
-                              }
-                              className="whitespace-nowrap rounded-lg border border-gray-300 bg-white px-3 py-2 text-xs font-semibold text-gray-700 transition hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700"
-                            >
-                              Edit
-                            </button>
+                                followUpDate: toInputDate(item.followUpDate),
+                              })
+                            }
+                            className="w-full min-w-0 rounded-lg border border-gray-300 bg-white px-1.5 py-2 text-center text-xs font-semibold text-gray-700 transition hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700"
+                          >
+                            Edit
+                          </button>
 
-                            <button
-                              type="button"
-                              onClick={() =>
-                                openHistory(
-                                  item,
-                                )
-                              }
-                              className="whitespace-nowrap rounded-lg border border-gray-300 bg-white px-3 py-2 text-xs font-semibold text-gray-700 transition hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700"
-                            >
-                              History
-                            </button>
+                          <button
+                            type="button"
+                            onClick={() => openHistory(item)}
+                            className="w-full min-w-0 rounded-lg border border-gray-300 bg-white px-1.5 py-2 text-center text-xs font-semibold text-gray-700 transition hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700"
+                          >
+                            History
+                          </button>
 
-                            <button
-                              type="button"
-                              disabled={notifying}
-                              onClick={() =>
-                                notifyParent(item)
-                              }
-                              className={`whitespace-nowrap rounded-lg px-3 py-2 text-xs font-semibold transition ${
-                                notifying
-                                  ? "cursor-not-allowed bg-gray-100 text-gray-400 dark:bg-gray-800 dark:text-gray-500"
-                                  : "bg-red-700 text-white hover:bg-red-800"
-                              }`}
-                            >
-                              {notifying
-                                ? "Sending..."
-                                : "Notify Parent"}
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  },
-                )
+                          <button
+                            type="button"
+                            disabled={notifying}
+                            onClick={() => notifyParent(item)}
+                            className={`whitespace-nowrap rounded-lg px-3 py-2 text-xs font-semibold transition ${
+                              notifying
+                                ? "cursor-not-allowed bg-gray-100 text-gray-400 dark:bg-gray-800 dark:text-gray-500"
+                                : "bg-red-700 text-white hover:bg-red-800"
+                            } col-span-2 w-full min-w-0 rounded-lg px-1.5 py-1.5 text-center text-xs font-semibold transition`}
+                          >
+                            {notifying ? "Sending..." : "Notify Parent"}
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
               ) : (
                 <tr>
-                  <td
-                    colSpan={7}
-                    className="px-6 py-14 text-center"
-                  >
+                  <td colSpan={7} className="px-6 py-14 text-center">
                     <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-gray-100 text-gray-400 dark:bg-gray-800">
                       ✓
                     </div>
@@ -1387,8 +950,7 @@ export default function GuidanceInterventions() {
                     </p>
 
                     <p className="mt-1 text-xs text-gray-400 dark:text-gray-500">
-                      No Guidance interventions
-                      have been recorded yet.
+                      No Guidance interventions have been recorded yet.
                     </p>
                   </td>
                 </tr>
@@ -1397,30 +959,158 @@ export default function GuidanceInterventions() {
           </table>
         </div>
 
-        <div className="border-t border-gray-200 bg-gray-50 px-6 py-4 dark:border-gray-800 dark:bg-gray-800/50">
-          <p className="text-xs text-gray-500 dark:text-gray-400">
-            Showing{" "}
-            <span className="font-semibold text-gray-700 dark:text-gray-200">
-              {filteredInterventions.length}
-            </span>{" "}
-            of{" "}
-            <span className="font-semibold text-gray-700 dark:text-gray-200">
-              {interventions.length}
-            </span>{" "}
-            interventions
-          </p>
+        <div className="divide-y divide-gray-100 sm:hidden dark:divide-gray-800">
+          {loading ? (
+            <p className="px-4 py-10 text-center text-sm text-gray-500 dark:text-gray-400">
+              Loading interventions...
+            </p>
+          ) : filteredInterventions.length === 0 ? (
+            <div className="px-4 py-10 text-center">
+              <p className="font-semibold text-gray-700 dark:text-gray-200">
+                No interventions found
+              </p>
+              <p className="mt-1 text-xs text-gray-400 dark:text-gray-500">
+                No Guidance interventions have been recorded yet.
+              </p>
+            </div>
+          ) : (
+            interventionPagination.pageItems.map((item) => {
+              const notifying = notifyingId === item.id;
+              const safeStudentName = item.studentName || "Unknown Student";
+              const initials =
+                safeStudentName
+                  .split(" ")
+                  .filter(Boolean)
+                  .map((name) => name[0])
+                  .slice(0, 2)
+                  .join("")
+                  .toUpperCase() || "US";
+
+              return (
+                <article key={item.id} className="space-y-3 p-4">
+                  <div className="flex items-start gap-3">
+                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-gray-800 text-xs font-bold text-white dark:bg-gray-700">
+                      {initials}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <p className="break-words font-semibold text-gray-900 dark:text-white">
+                        {safeStudentName}
+                      </p>
+                      <p className="mt-0.5 text-xs text-gray-500 dark:text-gray-400">
+                        {item.studentId || "—"} · {item.gradeLevel || "—"} -{" "}
+                        {item.section || "—"}
+                      </p>
+                    </div>
+                    <span
+                      className={`shrink-0 rounded-full px-2.5 py-1 text-[10px] font-semibold ${getStatusClass(
+                        item.status,
+                      )}`}
+                    >
+                      {formatStatus(item.status)}
+                    </span>
+                  </div>
+
+                  <div className="rounded-lg bg-gray-50 p-3 dark:bg-gray-800">
+                    <p className="break-words text-sm font-semibold text-gray-800 dark:text-gray-200">
+                      {item.violationType || "Unknown Violation"}
+                    </p>
+                    {item.reason && (
+                      <p className="mt-1 break-words text-xs text-gray-500 dark:text-gray-400">
+                        {item.reason}
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3 text-xs">
+                    <div className="min-w-0">
+                      <p className="text-gray-400 dark:text-gray-500">
+                        Intervention
+                      </p>
+                      <p className="mt-1 break-words font-medium text-gray-700 dark:text-gray-300">
+                        {item.interventionType || "Other"}
+                      </p>
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-gray-400 dark:text-gray-500">
+                        Follow-up
+                      </p>
+                      <p className="mt-1 break-words font-medium text-gray-700 dark:text-gray-300">
+                        {item.followUpDate
+                          ? toInputDate(item.followUpDate)
+                          : "—"}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="text-xs text-gray-500 dark:text-gray-400">
+                    {item.updatedAt &&
+                    item.createdAt &&
+                    item.updatedAt !== item.createdAt ? (
+                      <>
+                        <p>Modified {formatDateTime(item.updatedAt)}</p>
+                        <p className="mt-1 text-[11px] text-gray-400 dark:text-gray-500">
+                          Created {formatDateTime(item.createdAt)}
+                        </p>
+                      </>
+                    ) : (
+                      <p>Not modified</p>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setEditingIntervention({
+                          ...item,
+                          startDate: toInputDate(item.startDate),
+                          followUpDate: toInputDate(item.followUpDate),
+                        })
+                      }
+                      className="viola-mobile-action"
+                    >
+                      Edit
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openHistory(item)}
+                      className="viola-mobile-action"
+                    >
+                      History
+                    </button>
+                    <button
+                      type="button"
+                      disabled={notifying}
+                      onClick={() => notifyParent(item)}
+                      className="viola-mobile-action col-span-2"
+                    >
+                      {notifying ? "Sending..." : "Notify Parent"}
+                    </button>
+                  </div>
+                </article>
+              );
+            })
+          )}
         </div>
+
+        <Pagination {...interventionPagination.pagination} />
       </div>
 
       {editingIntervention && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget && !saving) {
+              setEditingIntervention(null);
+            }
+          }}
+        >
           <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white shadow-2xl dark:bg-gray-900">
             <div className="border-b border-gray-200 px-6 py-5 dark:border-gray-800">
               <div className="flex items-start justify-between gap-4">
                 <div>
                   <p className="text-xs font-semibold uppercase tracking-wider text-red-700 dark:text-red-400">
-                    Intervention #
-                    {editingIntervention.id}
+                    Edit intervention
                   </p>
 
                   <h2 className="mt-1 text-xl font-bold text-gray-900 dark:text-white">
@@ -1428,19 +1118,14 @@ export default function GuidanceInterventions() {
                   </h2>
 
                   <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">
-                    {editingIntervention.studentName ||
-                      "Unknown Student"}
+                    {editingIntervention.studentName || "Unknown Student"}
                   </p>
                 </div>
 
                 <button
                   type="button"
                   disabled={saving}
-                  onClick={() =>
-                    setEditingIntervention(
-                      null,
-                    )
-                  }
+                  onClick={() => setEditingIntervention(null)}
                   className="rounded-lg p-2 text-gray-400 transition hover:bg-gray-100 hover:text-gray-700 disabled:opacity-50 dark:hover:bg-gray-800 dark:hover:text-gray-200"
                 >
                   ✕
@@ -1455,71 +1140,65 @@ export default function GuidanceInterventions() {
                 </label>
 
                 <select
-                  value={
-                    editingIntervention.interventionType ||
-                    "Other"
-                  }
+                  value={editingIntervention.interventionType || "Other"}
                   onChange={(event) =>
-                    setEditingIntervention(
-                      (current) =>
-                        current
-                          ? {
-                              ...current,
-                              interventionType:
-                                event.target.value,
-                            }
-                          : current,
+                    setEditingIntervention((current) =>
+                      current
+                        ? {
+                            ...current,
+                            interventionType: event.target.value,
+                          }
+                        : current,
                     )
                   }
                   className="w-full rounded-lg border border-gray-300 bg-white px-4 py-2.5 text-sm text-gray-900 outline-none focus:border-red-600 focus:ring-2 focus:ring-red-100 dark:border-gray-700 dark:bg-gray-800 dark:text-white"
                 >
-                  <option value="Counseling">
-                    Counseling
-                  </option>
-
-                  <option value="Parent Conference">
-                    Parent Conference
-                  </option>
-
-                  <option value="Behavioral Monitoring">
-                    Behavioral Monitoring
-                  </option>
-
-                  <option value="Restorative Action">
-                    Restorative Action
-                  </option>
-
-                  <option value="Referral">
-                    Referral
-                  </option>
-
-                  <option value="Other">
-                    Other
-                  </option>
+                  {GUIDANCE_INTERVENTION_TYPES.map((type) => (
+                    <option key={type} value={type}>
+                      {type}
+                    </option>
+                  ))}
                 </select>
               </div>
 
               <div>
-                <label className="mb-2 block text-sm font-semibold text-gray-700 dark:text-gray-200">
-                  Reason
-                </label>
+                <div className="mb-2 flex items-center justify-between">
+                  <label className="block text-sm font-semibold text-gray-700 dark:text-gray-200">
+                    Reason
+                  </label>
+                  <AiDraftEnhancer
+                    value={editingIntervention.reason || ""}
+                    onChange={(newVal) =>
+                      setEditingIntervention((current) =>
+                        current ? { ...current, reason: newVal } : current,
+                      )
+                    }
+                    contextType="intervention_reason"
+                    metadata={{
+                      violationType: editingIntervention.violationType,
+                      interventionType: editingIntervention.interventionType,
+                      interventionStatus: editingIntervention.status,
+                    }}
+                    studentToRedact={{
+                      name: editingIntervention.studentName,
+                      studentId: editingIntervention.studentId,
+                      gradeLevel: editingIntervention.gradeLevel,
+                      section: editingIntervention.section,
+                    }}
+                  />
+                </div>
 
                 <textarea
                   rows={3}
-                  value={
-                    editingIntervention.reason ||
-                    ""
-                  }
+                  value={editingIntervention.reason || ""}
                   onChange={(event) =>
-                    setEditingIntervention(
-                      (current) =>
-                        current
-                          ? {
-                              ...current,
-                              reason:
-                                event.target.value,
-                            }
-                          : current,
+                    setEditingIntervention((current) =>
+                      current
+                        ? {
+                            ...current,
+                            reason: event.target.value,
+                          }
+                        : current,
                     )
                   }
                   className="w-full resize-none rounded-lg border border-gray-300 bg-white px-4 py-2.5 text-sm text-gray-900 outline-none focus:border-red-600 focus:ring-2 focus:ring-red-100 dark:border-gray-700 dark:bg-gray-800 dark:text-white"
@@ -1534,20 +1213,15 @@ export default function GuidanceInterventions() {
 
                   <input
                     type="date"
-                    value={
-                      editingIntervention.startDate ||
-                      ""
-                    }
+                    value={editingIntervention.startDate || ""}
                     onChange={(event) =>
-                      setEditingIntervention(
-                        (current) =>
-                          current
-                            ? {
-                                ...current,
-                                startDate:
-                                  event.target.value,
-                              }
-                            : current,
+                      setEditingIntervention((current) =>
+                        current
+                          ? {
+                              ...current,
+                              startDate: event.target.value,
+                            }
+                          : current,
                       )
                     }
                     className="w-full rounded-lg border border-gray-300 bg-white px-4 py-2.5 text-sm text-gray-900 outline-none focus:border-red-600 focus:ring-2 focus:ring-red-100 dark:border-gray-700 dark:bg-gray-800 dark:text-white"
@@ -1561,26 +1235,16 @@ export default function GuidanceInterventions() {
 
                   <input
                     type="date"
-                    value={
-                      editingIntervention.followUpDate ||
-                      ""
-                    }
-                    min={
-                      editingIntervention.startDate ||
-                      undefined
-                    }
+                    value={editingIntervention.followUpDate || ""}
+                    min={editingIntervention.startDate || undefined}
                     onChange={(event) =>
-                      setEditingIntervention(
-                        (current) =>
-                          current
-                            ? {
-                                ...current,
-                                followUpDate:
-                                  event.target
-                                    .value ||
-                                  null,
-                              }
-                            : current,
+                      setEditingIntervention((current) =>
+                        current
+                          ? {
+                              ...current,
+                              followUpDate: event.target.value || null,
+                            }
+                          : current,
                       )
                     }
                     className="w-full rounded-lg border border-gray-300 bg-white px-4 py-2.5 text-sm text-gray-900 outline-none focus:border-red-600 focus:ring-2 focus:ring-red-100 dark:border-gray-700 dark:bg-gray-800 dark:text-white"
@@ -1594,66 +1258,81 @@ export default function GuidanceInterventions() {
                 </label>
 
                 <select
-                  value={
-                    editingIntervention.status
-                  }
+                  value={editingIntervention.status}
                   onChange={(event) =>
-                    setEditingIntervention(
-                      (current) =>
-                        current
-                          ? {
-                              ...current,
-                              status:
-                                event.target
-                                  .value as InterventionStatus,
-                            }
-                          : current,
+                    setEditingIntervention((current) =>
+                      current
+                        ? {
+                            ...current,
+                            status: event.target.value as InterventionStatus,
+                          }
+                        : current,
                     )
                   }
                   className="w-full rounded-lg border border-gray-300 bg-white px-4 py-2.5 text-sm text-gray-900 outline-none focus:border-red-600 focus:ring-2 focus:ring-red-100 dark:border-gray-700 dark:bg-gray-800 dark:text-white"
                 >
-                  <option value="scheduled">
-                    Scheduled
-                  </option>
+                  <option value="scheduled">Scheduled</option>
 
-                  <option value="active">
-                    Active
-                  </option>
+                  <option value="active">Active</option>
 
-                  <option value="completed">
-                    Completed
-                  </option>
+                  <option value="completed">Completed</option>
                 </select>
               </div>
 
-
               <div>
-                <label className="mb-2 block text-sm font-semibold text-gray-700 dark:text-gray-200">
-                  Notes
-                </label>
+                <div className="mb-2 flex items-center justify-between">
+                  <label className="block text-sm font-semibold text-gray-700 dark:text-gray-200">
+                    Notes
+                  </label>
+                  <AiDraftEnhancer
+                    value={editingIntervention.notes || ""}
+                    onChange={(newVal) =>
+                      setEditingIntervention((current) =>
+                        current ? { ...current, notes: newVal } : current,
+                      )
+                    }
+                    contextType="intervention_notes"
+                    metadata={{
+                      violationType: editingIntervention.violationType,
+                      interventionType: editingIntervention.interventionType,
+                      interventionStatus: editingIntervention.status,
+                      date: editingIntervention.followUpDate || editingIntervention.startDate || undefined,
+                    }}
+                    studentToRedact={{
+                      name: editingIntervention.studentName,
+                      studentId: editingIntervention.studentId,
+                      gradeLevel: editingIntervention.gradeLevel,
+                      section: editingIntervention.section,
+                    }}
+                  />
+                </div>
 
                 <textarea
                   rows={4}
-                  value={
-                    editingIntervention.notes ||
-                    ""
-                  }
+                  value={editingIntervention.notes || ""}
                   onChange={(event) =>
-                    setEditingIntervention(
-                      (current) =>
-                        current
-                          ? {
-                              ...current,
-                              notes:
-                                event.target.value,
-                            }
-                          : current,
+                    setEditingIntervention((current) =>
+                      current
+                        ? {
+                            ...current,
+                            notes: event.target.value,
+                          }
+                        : current,
                     )
                   }
                   placeholder="Additional Guidance notes..."
                   className="w-full resize-none rounded-lg border border-gray-300 bg-white px-4 py-2.5 text-sm text-gray-900 outline-none focus:border-red-600 focus:ring-2 focus:ring-red-100 dark:border-gray-700 dark:bg-gray-800 dark:text-white"
                 />
               </div>
+
+              <ViolationEvidenceGallery
+                violationId={editingIntervention.violationId}
+                allowUpload
+                uploadOnSelect
+                uploadTitle="Add Intervention Evidence"
+                additionalEvidenceLabel="Intervention Evidence"
+                uploadDescription="Selecting a photo or video uploads it immediately. Saved files appear separately from the initial report and in Intervention History."
+              />
 
               <div className="rounded-xl border border-gray-200 bg-gray-50 p-4 dark:border-gray-800 dark:bg-gray-800/50">
                 <p className="text-xs font-semibold uppercase tracking-wider text-gray-400 dark:text-gray-500">
@@ -1662,30 +1341,22 @@ export default function GuidanceInterventions() {
 
                 <div className="mt-3 grid gap-3 text-sm sm:grid-cols-2">
                   <div>
-                    <p className="text-xs text-gray-400">
-                      Created
-                    </p>
+                    <p className="text-xs text-gray-400">Created</p>
 
                     <p className="mt-1 font-medium text-gray-700 dark:text-gray-200">
-                      {formatDateTime(
-                        editingIntervention.createdAt,
-                      )}
+                      {formatDateTime(editingIntervention.createdAt)}
                     </p>
                   </div>
 
                   <div>
-                    <p className="text-xs text-gray-400">
-                      Last Modified
-                    </p>
+                    <p className="text-xs text-gray-400">Last Modified</p>
 
                     <p className="mt-1 font-medium text-gray-700 dark:text-gray-200">
                       {editingIntervention.updatedAt &&
                       editingIntervention.createdAt &&
                       editingIntervention.updatedAt !==
                         editingIntervention.createdAt
-                        ? formatDateTime(
-                            editingIntervention.updatedAt,
-                          )
+                        ? formatDateTime(editingIntervention.updatedAt)
                         : "Not modified"}
                     </p>
                   </div>
@@ -1697,11 +1368,7 @@ export default function GuidanceInterventions() {
               <button
                 type="button"
                 disabled={saving}
-                onClick={() =>
-                  setEditingIntervention(
-                    null,
-                  )
-                }
+                onClick={() => setEditingIntervention(null)}
                 className="rounded-lg border border-gray-300 px-4 py-2.5 text-sm font-semibold text-gray-700 transition hover:bg-gray-50 disabled:opacity-50 dark:border-gray-700 dark:text-gray-200 dark:hover:bg-gray-800"
               >
                 Cancel
@@ -1713,9 +1380,7 @@ export default function GuidanceInterventions() {
                 onClick={saveEdit}
                 className="rounded-lg bg-red-700 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-red-800 disabled:cursor-not-allowed disabled:opacity-50"
               >
-                {saving
-                  ? "Saving..."
-                  : "Save Changes"}
+                {saving ? "Saving..." : "Save Changes"}
               </button>
             </div>
           </div>
@@ -1723,14 +1388,20 @@ export default function GuidanceInterventions() {
       )}
 
       {historyIntervention && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) {
+              setHistoryIntervention(null);
+            }
+          }}
+        >
           <div className="max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-2xl bg-white shadow-2xl dark:bg-gray-900">
             <div className="border-b border-gray-200 px-6 py-5 dark:border-gray-800">
               <div className="flex items-start justify-between gap-4">
                 <div>
                   <p className="text-xs font-semibold uppercase tracking-wider text-red-700 dark:text-red-400">
-                    Intervention #
-                    {historyIntervention.id}
+                    Intervention history
                   </p>
 
                   <h2 className="mt-1 text-xl font-bold text-gray-900 dark:text-white">
@@ -1738,22 +1409,14 @@ export default function GuidanceInterventions() {
                   </h2>
 
                   <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">
-                    {historyIntervention.studentName ||
-                      "Unknown Student"}{" "}
-                    ·{" "}
-                    {
-                      historyIntervention.interventionType
-                    }
+                    {historyIntervention.studentName || "Unknown Student"} ·{" "}
+                    {historyIntervention.interventionType}
                   </p>
                 </div>
 
                 <button
                   type="button"
-                  onClick={() =>
-                    setHistoryIntervention(
-                      null,
-                    )
-                  }
+                  onClick={() => setHistoryIntervention(null)}
                   className="rounded-lg p-2 text-gray-400 transition hover:bg-gray-100 hover:text-gray-700 dark:hover:bg-gray-800 dark:hover:text-gray-200"
                 >
                   ✕
@@ -1774,166 +1437,130 @@ export default function GuidanceInterventions() {
                     {historyError}
                   </p>
                 </div>
-              ) : history.length ===
-                0 ? (
+              ) : history.length === 0 ? (
                 <div className="rounded-xl border border-gray-200 bg-gray-50 p-8 text-center dark:border-gray-800 dark:bg-gray-800/50">
                   <p className="font-semibold text-gray-700 dark:text-gray-200">
                     No modifications yet
                   </p>
 
                   <p className="mt-1 text-sm text-gray-400 dark:text-gray-500">
-                    This intervention has not
-                    been edited.
+                    This intervention has not been edited.
                   </p>
                 </div>
               ) : (
                 <div className="space-y-5">
-                  {history.map(
-                    (record) => {
-                      const oldValues =
-                        record.oldValues ||
-                        {};
+                  {historyPagination.pageItems.map((record) => {
+                    const oldValues = record.oldValues || {};
 
-                      const newValues =
-                        record.newValues ||
-                        {};
+                    const newValues = record.newValues || {};
 
-                      const fields =
-                        Array.from(
-                          new Set([
-                            ...Object.keys(
-                              oldValues,
-                            ),
-                            ...Object.keys(
-                              newValues,
-                            ),
-                          ]),
-                        ).filter(
-                          (field) =>
-                            String(
-                              oldValues[
-                                field
-                              ] ??
-                                "",
-                            ) !==
-                            String(
-                              newValues[
-                                field
-                              ] ??
-                                "",
-                            ),
-                        );
+                    const fields = Array.from(
+                      new Set([
+                        ...Object.keys(oldValues),
+                        ...Object.keys(newValues),
+                      ]),
+                    ).filter(
+                      (field) =>
+                        String(oldValues[field] ?? "") !==
+                        String(newValues[field] ?? ""),
+                    );
 
-                      return (
-                        <div
-                          key={
-                            record.id
-                          }
-                          className="rounded-xl border border-gray-200 bg-white p-5 dark:border-gray-800 dark:bg-gray-900"
-                        >
-                          <div className="flex flex-col gap-2 border-b border-gray-100 pb-4 dark:border-gray-800 sm:flex-row sm:items-center sm:justify-between">
-                            <div>
-                              <p className="font-semibold text-gray-900 dark:text-white">
-                                Modified by{" "}
-                                {
-                                  record.modifiedBy
-                                }
-                              </p>
+                    return (
+                      <div
+                        key={record.id}
+                        className="rounded-xl border border-gray-200 bg-white p-5 dark:border-gray-800 dark:bg-gray-900"
+                      >
+                        <div className="flex flex-col gap-2 border-b border-gray-100 pb-4 dark:border-gray-800 sm:flex-row sm:items-center sm:justify-between">
+                          <div>
+                            <p className="font-semibold text-gray-900 dark:text-white">
+                              {record.oldValues
+                                ? `Modified by ${record.modifiedBy}`
+                                : `Created by ${record.modifiedBy}`}
+                            </p>
 
-                              <p className="mt-1 text-xs text-gray-400 dark:text-gray-500">
-                                {formatDateTime(
-                                  record.modifiedAt,
-                                )}
-                              </p>
-                            </div>
-
-                            <span className="rounded-full bg-gray-100 px-3 py-1 text-xs font-semibold text-gray-600 dark:bg-gray-800 dark:text-gray-300">
-                              Modification #
-                              {
-                                record.id
-                              }
-                            </span>
+                            <p className="mt-1 text-xs text-gray-400 dark:text-gray-500">
+                              {formatDateTime(record.modifiedAt)}
+                            </p>
                           </div>
 
-                          <div className="mt-4 space-y-3">
-                            {fields.map(
-                              (field) => (
-                                <div
-                                  key={
-                                    field
-                                  }
-                                  className="rounded-lg bg-gray-50 p-3 dark:bg-gray-800/60"
-                                >
-                                  <p className="text-xs font-semibold text-gray-500 dark:text-gray-400">
-                                    {formatHistoryField(
-                                      field,
-                                    )}
+                          <span className="rounded-full bg-gray-100 px-3 py-1 text-xs font-semibold text-gray-600 dark:bg-gray-800 dark:text-gray-300">
+                            {record.oldValues ? "Modification" : "Created"}
+                          </span>
+                        </div>
+
+                        <div className="mt-4 space-y-3">
+                          {fields.map((field) => (
+                            <div
+                              key={field}
+                              className="rounded-lg bg-gray-50 p-3 dark:bg-gray-800/60"
+                            >
+                              <p className="text-xs font-semibold text-gray-500 dark:text-gray-400">
+                                {formatHistoryField(field)}
+                              </p>
+
+                              <div className="mt-2 flex flex-col gap-2 text-sm sm:flex-row sm:items-center">
+                                <div className="flex-1 rounded-lg border border-red-100 bg-red-50 px-3 py-2 text-red-700 dark:border-red-900/30 dark:bg-red-950/20 dark:text-red-400">
+                                  <p className="mb-1 text-[10px] font-semibold uppercase tracking-wider opacity-70">
+                                    Previous
                                   </p>
 
-                                  <div className="mt-2 flex flex-col gap-2 text-sm sm:flex-row sm:items-center">
-                                    <div className="flex-1 rounded-lg border border-red-100 bg-red-50 px-3 py-2 text-red-700 dark:border-red-900/30 dark:bg-red-950/20 dark:text-red-400">
-                                      <p className="mb-1 text-[10px] font-semibold uppercase tracking-wider opacity-70">
-                                        Previous
-                                      </p>
-
-                                      <p className="break-words">
-                                        {formatHistoryValue(
-                                          field,
-                                          oldValues[
-                                            field
-                                          ],
-                                        )}
-                                      </p>
-                                    </div>
-
-                                    <div className="hidden text-gray-400 sm:block">
-                                      →
-                                    </div>
-
-                                    <div className="flex-1 rounded-lg border border-green-100 bg-green-50 px-3 py-2 text-green-700 dark:border-green-900/30 dark:bg-green-950/20 dark:text-green-400">
-                                      <p className="mb-1 text-[10px] font-semibold uppercase tracking-wider opacity-70">
-                                        Updated
-                                      </p>
-
-                                      <p className="break-words">
-                                        {formatHistoryValue(
-                                          field,
-                                          newValues[
-                                            field
-                                          ],
-                                        )}
-                                      </p>
-                                    </div>
-                                  </div>
+                                  <p className="wrap-break-word">
+                                    {formatHistoryValue(
+                                      field,
+                                      oldValues[field],
+                                    )}
+                                  </p>
                                 </div>
-                              ),
-                            )}
 
-                            {fields.length ===
-                              0 && (
-                              <div className="rounded-lg bg-gray-50 p-4 text-sm text-gray-500 dark:bg-gray-800/60 dark:text-gray-400">
-                                No field changes were
-                                recorded for this
-                                modification.
+                                <div className="hidden text-gray-400 sm:block">
+                                  →
+                                </div>
+
+                                <div className="flex-1 rounded-lg border border-green-100 bg-green-50 px-3 py-2 text-green-700 dark:border-green-900/30 dark:bg-green-950/20 dark:text-green-400">
+                                  <p className="mb-1 text-[10px] font-semibold uppercase tracking-wider opacity-70">
+                                    Updated
+                                  </p>
+
+                                  <p className="wrap-break-word">
+                                    {formatHistoryValue(
+                                      field,
+                                      newValues[field],
+                                    )}
+                                  </p>
+                                </div>
                               </div>
-                            )}
-                          </div>
+                            </div>
+                          ))}
+
+                          {fields.length === 0 && (
+                            <div className="rounded-lg bg-gray-50 p-4 text-sm text-gray-500 dark:bg-gray-800/60 dark:text-gray-400">
+                              No field changes were recorded for this
+                              modification.
+                            </div>
+                          )}
                         </div>
-                      );
-                    },
-                  )}
+                      </div>
+                    );
+                  })}
+                  <Pagination {...historyPagination.pagination} />
                 </div>
               )}
+
+              <section className="mt-8 border-t border-gray-200 pt-6 dark:border-gray-800">
+                <h3 className="mb-4 text-sm font-semibold text-gray-900 dark:text-white">
+                  Intervention Photos and Evidence
+                </h3>
+                <ViolationEvidenceGallery
+                  violationId={historyIntervention.violationId}
+                  additionalEvidenceLabel="Intervention Evidence"
+                />
+              </section>
             </div>
 
             <div className="flex justify-end border-t border-gray-200 px-6 py-5 dark:border-gray-800">
               <button
                 type="button"
-                onClick={() =>
-                  setHistoryIntervention(
-                    null,
-                  )
-                }
+                onClick={() => setHistoryIntervention(null)}
                 className="rounded-lg bg-gray-800 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-gray-900 dark:bg-gray-700 dark:hover:bg-gray-600"
               >
                 Close

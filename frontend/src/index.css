@@ -27,9 +27,202 @@ body {
     "Segoe UI",
     sans-serif;
 
-  background-color: #f3f4f6;
+  background-color: #f6f5fc;
+  color: #1f2937;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
 }
 
 html.dark body {
   background-color: #030712;
+  color: #f9fafb;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+}
+
+button:not(:disabled),
+a {
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+
+.viola-mobile-action {
+  display: flex;
+  min-height: 2.75rem;
+  width: 100%;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid #fecaca;
+  border-radius: 0.625rem;
+  background-color: #fff;
+  padding: 0.5rem 0.75rem;
+  color: #b91c1c;
+  font-size: 0.875rem;
+  font-weight: 600;
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease,
+    color 0.15s ease;
+}
+
+.viola-mobile-action:hover:not(:disabled) {
+  background-color: #fef2f2;
+}
+
+.viola-mobile-action:focus-visible {
+  outline: 2px solid #ef4444;
+  outline-offset: 2px;
+}
+
+.viola-mobile-action:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+html.dark .viola-mobile-action {
+  border-color: rgb(127 29 29 / 0.6);
+  background-color: #1f2937;
+  color: #f87171;
+}
+
+html.dark .viola-mobile-action:hover:not(:disabled) {
+  background-color: rgb(127 29 29 / 0.3);
+}
+
+.viola-app main {
+  min-width: 0;
+}
+
+.viola-app main :where(.grid) > * {
+  min-width: 0;
+}
+
+.viola-app :where(.overflow-x-auto) {
+  overscroll-behavior-x: contain;
+  scrollbar-color: #c4b5fd transparent;
+  scrollbar-width: thin;
+}
+
+.viola-app :where(input:not([type="checkbox"]):not([type="radio"]), select, textarea) {
+  max-width: 100%;
+}
+
+.viola-report-form :where(input:not([type="checkbox"]):not([type="radio"]), select, textarea) {
+  min-height: 3rem;
+  border-radius: 0.875rem;
+  font-size: 16px;
+}
+
+.viola-report-form :where(textarea) {
+  min-height: 9rem;
+  line-height: 1.5;
+}
+
+.viola-app main :where(input, select, textarea):focus {
+  border-color: #7c3aed;
+  box-shadow: 0 0 0 3px rgb(139 92 246 / 15%);
+}
+
+.viola-report-form :where(input, select, textarea):focus {
+  border-color: #7c3aed;
+  box-shadow: 0 0 0 3px rgb(139 92 246 / 15%);
+}
+
+.viola-app button[type="submit"][class*="bg-red-"] {
+  background-color: #b91c1c;
+  box-shadow: 0 8px 20px rgb(185 28 28 / 18%);
+}
+
+.viola-app button[type="submit"][class*="bg-red-"]:hover {
+  background-color: #991b1b;
+}
+
+.viola-app :where(.border-gray-200) {
+  border-color: #e8e4f5;
+}
+
+.viola-app :where(.shadow-sm) {
+  box-shadow: 0 6px 20px rgb(43 34 92 / 7%);
+}
+
+.viola-stat-grid > * {
+  min-width: 0;
+  border-radius: 1rem;
+  box-shadow: 0 6px 20px rgb(43 34 92 / 7%);
+}
+
+@media (max-width: 639px) {
+  .viola-app main {
+    padding-left: 0.875rem;
+    padding-right: 0.875rem;
+  }
+
+  .viola-app main :where(h1) {
+    overflow-wrap: anywhere;
+  }
+
+  .viola-stat-grid > * {
+    padding: 0.875rem;
+  }
+
+  .viola-stat-grid > :last-child:nth-child(odd) {
+    grid-column: span 2;
+  }
+
+  .viola-stat-grid > * :where(p:first-child) {
+    font-size: 0.75rem;
+    line-height: 1.25rem;
+  }
+
+  .viola-stat-grid > * :where(p:nth-child(2)) {
+    font-size: 1.5rem;
+    line-height: 2rem;
+  }
+
+  .viola-profile-grid > :last-child:nth-child(odd) {
+    grid-column: span 2;
+  }
+
+  .viola-profile-grid > * {
+    min-width: 0;
+    border: 1px solid #e8e4f5;
+    border-radius: 1rem;
+    background-color: #f9fafb;
+    padding: 0.75rem;
+  }
+
+  html.dark .viola-profile-grid > * {
+    border-color: #1f2937;
+    background-color: rgb(31 41 55 / 60%);
+  }
+
+  .viola-app main :where(.overflow-x-auto) {
+    max-width: 100%;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .viola-app main :where(input:not([type="checkbox"]):not([type="radio"]), select, textarea) {
+    min-height: 2.75rem;
+    font-size: 16px;
+  }
+
+  .viola-report-form textarea {
+    min-height: 10rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }

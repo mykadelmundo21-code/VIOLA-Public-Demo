@@ -3,18 +3,41 @@
 namespace App\Services;
 
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use RuntimeException;
 
 class SemaphoreService
 {
     private string $apiUrl = 'https://api.semaphore.co/api/v4/messages';
 
+    public function isEnabled(): bool
+    {
+        return (bool) config('services.semaphore.enabled', false);
+    }
+
     public function send(string $number, string $message): array
     {
-        $apiKey = config('services.semaphore.api_key');
+        $normalizedNumber = $this->normalizeNumber($number);
         $senderName = config('services.semaphore.sender_name', 'VIOLA');
 
-        if (!$apiKey) {
+        if (! $this->isEnabled()) {
+            Log::info('Semaphore SMS disabled; message was not sent.');
+
+            return [
+                [
+                    'message_id' => 'mock-dry-run',
+                    'recipient' => $normalizedNumber,
+                    'message' => $message,
+                    'sender_name' => $senderName,
+                    'status' => 'mock_sent',
+                    'is_dry_run' => true,
+                ],
+            ];
+        }
+
+        $apiKey = config('services.semaphore.api_key');
+
+        if (! $apiKey) {
             throw new RuntimeException('Semaphore API key is not configured.');
         }
 
@@ -22,7 +45,7 @@ class SemaphoreService
             ->timeout(30)
             ->post($this->apiUrl, [
                 'apikey' => $apiKey,
-                'number' => $this->normalizeNumber($number),
+                'number' => $normalizedNumber,
                 'message' => $message,
                 'sendername' => $senderName,
             ]);

@@ -18,6 +18,7 @@ import ChangePassword from "./pages/auth/ChangePassword";
 import GuidanceDashboard from "./pages/guidance/GuidanceDashboard";
 import GuidanceStudents from "./pages/guidance/GuidanceStudents";
 import GuidanceViolations from "./pages/guidance/GuidanceViolations";
+import GuidanceReportViolation from "./pages/guidance/GuidanceReportViolation";
 import GuidanceAssessments from "./pages/guidance/GuidanceAssessments";
 import GuidanceInterventions from "./pages/guidance/GuidanceInterventions";
 import GuidanceArchive from "./pages/guidance/GuidanceArchive";
@@ -37,9 +38,7 @@ import Settings from "./pages/settings/Settings";
 
 import DashboardLayout from "./layouts/DashboardLayout";
 
-const API_BASE_URL =
-  import.meta.env.VITE_API_URL ||
-  "http://127.0.0.1:8000/api";
+import { API_BASE_URL } from "./config/api";
 
 type User = {
   id: number;
@@ -95,6 +94,7 @@ function clearAuthStorage() {
 function getRoleHome(role: string) {
   switch (role.toLowerCase()) {
     case "guidance":
+    case "guidance_assistant":
       return "/guidance";
 
     case "teacher":
@@ -122,6 +122,17 @@ function isAllowedPath(
     return true;
   }
 
+  if (normalizedRole === "guidance_assistant") {
+    if (
+      pathname.startsWith("/guidance/accounts") ||
+      pathname.startsWith("/guidance/reports") ||
+      pathname.startsWith("/guidance/archive")
+    ) {
+      return false;
+    }
+    return pathname.startsWith("/guidance");
+  }
+
   if (normalizedRole === "guidance") {
     return pathname.startsWith("/guidance");
   }
@@ -142,7 +153,7 @@ function RoleProtectedRoute({
   allowedRole,
 }: {
   children: React.ReactNode;
-  allowedRole: string;
+  allowedRole: string | string[];
 }) {
   const location = useLocation();
 
@@ -162,12 +173,16 @@ function RoleProtectedRoute({
   }
 
   const role =
-    user.role?.toLowerCase();
+    user.role?.toLowerCase() || "";
 
-  if (role !== allowedRole) {
+  const allowed = Array.isArray(allowedRole)
+    ? allowedRole.map((r) => r.toLowerCase()).includes(role)
+    : role === allowedRole.toLowerCase();
+
+  if (!allowed) {
     return (
       <Navigate
-        to={getRoleHome(role || "")}
+        to={getRoleHome(role)}
         replace
       />
     );
@@ -186,6 +201,15 @@ function DashboardAccessGuard() {
     return (
       <Navigate
         to="/login"
+        replace
+      />
+    );
+  }
+
+  if (user.must_change_password) {
+    return (
+      <Navigate
+        to="/change-password"
         replace
       />
     );
@@ -385,8 +409,16 @@ function AuthInitializer() {
 }
 
 function App() {
+  const portalBasePath = import.meta.env.BASE_URL.replace(/\/$/, "");
+  const basename =
+    portalBasePath &&
+    (window.location.pathname === portalBasePath ||
+      window.location.pathname.startsWith(`${portalBasePath}/`))
+      ? portalBasePath
+      : "/";
+
   return (
-    <BrowserRouter>
+    <BrowserRouter basename={basename}>
       <AuthInitializer />
 
       <Routes>
@@ -436,7 +468,7 @@ function App() {
           <Route
             path="/guidance"
             element={
-              <RoleProtectedRoute allowedRole="guidance">
+              <RoleProtectedRoute allowedRole={["guidance", "guidance_assistant"]}>
                 <GuidanceDashboard />
               </RoleProtectedRoute>
             }
@@ -445,7 +477,7 @@ function App() {
           <Route
             path="/guidance/students"
             element={
-              <RoleProtectedRoute allowedRole="guidance">
+              <RoleProtectedRoute allowedRole={["guidance", "guidance_assistant"]}>
                 <GuidanceStudents />
               </RoleProtectedRoute>
             }
@@ -454,8 +486,17 @@ function App() {
           <Route
             path="/guidance/violations"
             element={
-              <RoleProtectedRoute allowedRole="guidance">
+              <RoleProtectedRoute allowedRole={["guidance", "guidance_assistant"]}>
                 <GuidanceViolations />
+              </RoleProtectedRoute>
+            }
+          />
+
+          <Route
+            path="/guidance/report-violation"
+            element={
+              <RoleProtectedRoute allowedRole={["guidance", "guidance_assistant"]}>
+                <GuidanceReportViolation />
               </RoleProtectedRoute>
             }
           />
@@ -463,7 +504,7 @@ function App() {
           <Route
             path="/guidance/assessments"
             element={
-              <RoleProtectedRoute allowedRole="guidance">
+              <RoleProtectedRoute allowedRole={["guidance", "guidance_assistant"]}>
                 <GuidanceAssessments />
               </RoleProtectedRoute>
             }
@@ -472,7 +513,7 @@ function App() {
           <Route
             path="/guidance/interventions"
             element={
-              <RoleProtectedRoute allowedRole="guidance">
+              <RoleProtectedRoute allowedRole={["guidance", "guidance_assistant"]}>
                 <GuidanceInterventions />
               </RoleProtectedRoute>
             }

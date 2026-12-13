@@ -1,0 +1,484 @@
+================================================================================
+                    VIOLA SYSTEM - PRODUCTION SETUP INSTRUCTIONS
+================================================================================
+
+This document details the step-by-step procedure for initializing the VIOLA
+database and creating the initial administrative user for production deployment.
+
+--------------------------------------------------------------------------------
+1. ARCHITECTURE OVERVIEW
+--------------------------------------------------------------------------------
+To prevent default credential vulnerabilities (OWASP A07), VIOLA does not
+automatically seed sample users, teachers, parents, or students in any
+environment. Running `php artisan db:seed` populates system lookup data only.
+
+Create user accounts and student records through the authenticated application
+workflows or approved bulk-import files. Automated tests create isolated test
+records through factories.
+
+The first administrator is provisioned directly on the server via the dedicated
+Artisan CLI command: `php artisan make:admin`.
+
+--------------------------------------------------------------------------------
+2. PREREQUISITES
+--------------------------------------------------------------------------------
+Ensure the production environment configuration is set up in `backend/.env`:
+  - `APP_ENV=production`
+  - `APP_DEBUG=false`
+  - `APP_URL=https://your-viola-domain.com`
+  - Database connection parameters (`DB_HOST`, `DB_PORT`, `DB_DATABASE`, `DB_USERNAME`, `DB_PASSWORD`)
+  - Application key generated (`php artisan key:generate`):
+      CRITICAL: `APP_KEY` is used by `IdHasher` to cryptographically obfuscate
+      database IDs in URLs. Do NOT change or rotate `APP_KEY` after launch,
+      as doing so invalidates all existing hashed URL routes and tokens.
+  - Outbound email (account invitations, recovery, and notices):
+      Configure an approved SMTP or mail provider and verify delivery before use.
+      Do not leave `MAIL_MAILER=log` in production.
+      `MAIL_MAILER=smtp`, `MAIL_HOST`, `MAIL_PORT`, `MAIL_USERNAME`,
+      `MAIL_PASSWORD`, `MAIL_SCHEME`, `MAIL_FROM_ADDRESS`, `MAIL_FROM_NAME`
+  - Semaphore SMS Gateway (Required for parent SMS notices):
+      `SEMAPHORE_ENABLED=true`  <-- MUST be enabled for SMS to send
+      `SEMAPHORE_API_KEY=your_actual_api_key`
+      `SEMAPHORE_SENDER_NAME=VIOLA`
+  - Real-Time WebSockets (Laravel Reverb):
+      `BROADCAST_CONNECTION=reverb`
+      `REVERB_APP_ID=your_reverb_app_id`
+      `REVERB_APP_KEY=your_reverb_app_key`
+      `REVERB_APP_SECRET=your_reverb_app_secret`
+      `REVERB_HOST="your-viola-domain.com"`
+      `REVERB_PORT=443` (or 8080 behind reverse proxy)
+      `REVERB_SCHEME=https`
+      `VITE_REVERB_APP_KEY="${REVERB_APP_KEY}"`
+      `VITE_REVERB_HOST="${REVERB_HOST}"`
+      `VITE_REVERB_PORT="${REVERB_PORT}"`
+      `VITE_REVERB_SCHEME="${REVERB_SCHEME}"`
+  - AI Text Enhancement (Gemini & Model Provider Adapters):
+      `AI_ENABLED=false` (enable only after school approval of the external provider and data handling)
+      `AI_PROVIDER=gemini`
+      `GEMINI_API_KEY=your_google_gemini_api_key`
+      `GEMINI_MODEL=gemini-2.5-flash`
+      `AI_TEMPERATURE=0.3`
+      `AI_MAX_TOKENS=1024`
+      `AI_REQUEST_TIMEOUT=20`
+      `AI_RATE_LIMIT_PER_MINUTE=20`
+
+Ensure the production environment configuration is set up in `frontend/.env`:
+  - `VITE_API_URL="https://your-viola-domain.com/api"`
+  - `VITE_REVERB_APP_KEY="your_reverb_app_key"`
+  - `VITE_REVERB_HOST="your-viola-domain.com"`
+  - `VITE_REVERB_PORT=443` (or 8080 behind reverse proxy)
+  - `VITE_REVERB_SCHEME="https"`
+
+--------------------------------------------------------------------------------
+3. STEP 1: RUN MIGRATIONS & SYSTEM LOOKUPS
+--------------------------------------------------------------------------------
+From the `backend` directory, run the database migrations and lookup seeders:
+
+    cd backend
+    php artisan migrate --seed
+
+What this does:
+  1. Creates all database tables (`users`, `students`, `violations`, etc.).
+  2. Runs `ViolationListSeeder` to populate standard violation categories
+     (Bullying, Cutting Classes, Profanity, Deadly Weapons, etc.).
+  3. Does not create sample user or student records.
+
+--------------------------------------------------------------------------------
+4. STEP 2: CREATE THE INITIAL ADMINISTRATOR ACCOUNT
+--------------------------------------------------------------------------------
+Run the custom Artisan command:
+
+    php artisan make:admin
+
+A. Interactive Mode (Standard Server Terminal via SSH):
+   The command will interactively prompt for the following fields:
+
+   1. Full Name:
+      Enter the administrator's full name (e.g., Maria Santos).
+
+   2. Email Address:
+      Enter the primary login email (e.g., admin@viola-school.edu.ph).
+      Must be a valid, unique email address.
+
+   3. Password:
+      Keystrokes are hidden for security. Minimum 8 characters.
+
+   4. Confirm Password:
+      Retype the password to prevent typos.
+
+   5. Contact Phone Number (Optional):
+      Enter a contact number (e.g., 09171234567) or press Enter to skip.
+
+   6. Require Password Change on First Login? [yes/no]:
+      - Choose "yes" if setting up on behalf of a school guidance counselor
+        who must choose their own password upon first logging in.
+      - Choose "no" if you are setting your own permanent password directly.
+
+B. Non-Interactive Mode (For Automated Deployment Scripts / Docker):
+   You can also pass CLI options directly:
+
+    php artisan make:admin \
+        --name="Maria Santos" \
+        --email="admin@viola-school.edu.ph" \
+        --password="YourStrongSecurePassword123!" \
+        --phone="09171234567" \
+        --role="guidance" \
+        --force-change-password
+
+--------------------------------------------------------------------------------
+5. USER MODEL ATTRIBUTES CONFIGURED
+--------------------------------------------------------------------------------
+The `make:admin` command populates the `App\Models\User` model with these defaults:
+
+  - `name`                  : Administrator full name
+  - `email`                 : Lowercased, trimmed unique email
+  - `password`              : Automatically hashed using Bcrypt/Argon
+                              via Laravel's `'password' => 'hashed'` cast
+  - `role`                  : 'guidance' (Highest administrative role)
+  - `phone`                 : Provided phone number or null
+  - `email_verified_at`     : Set to current timestamp (now()) for instant access
+  - `dark_mode`             : false (standard light theme default)
+  - `notifications_enabled` : true
+  - `case_updates`          : true
+  - `system_notifications`  : true
+  - `must_change_password`  : true or false (based on flag/prompt)
+
+--------------------------------------------------------------------------------
+6. FIRST LOGIN & ONBOARDING
+--------------------------------------------------------------------------------
+1. Open the school-approved VIOLA website in a browser. For the current Hostinger
+   address, the portal is `https://bisque-dotterel-364285.hostingersite.com/portal/`.
+   Share this address with users only after the production pre-flight checklist
+   has passed. If the school uses a custom domain, use its approved portal URL.
+2. Enter the email and password specified during `php artisan make:admin`.
+3. If `must_change_password` was set to true, the portal will automatically
+   redirect to `/change-password` before granting dashboard access.
+4. Once inside the Guidance Portal, open the "Accounts" / "Account Management"
+   tab to provision additional guidance counselors and teachers.
+5. Give each user their own account. Send initial credentials privately, and
+   never publish passwords alongside the website address.
+
+--------------------------------------------------------------------------------
+7. SMS NOTIFICATIONS & CREDITS (SEMAPHORE GATEWAY)
+--------------------------------------------------------------------------------
+VIOLA integrates with the Semaphore SMS API (https://semaphore.co) to dispatch
+urgent notices directly to parents/guardians (e.g., Guidance Office parent
+summons for student intervention cases).
+
+IMPORTANT - MUST ENABLE SEMAPHORE FOR PRODUCTION SMS:
+To prevent burning precious prepaid message tokens during local development,
+feature testing, and CI/CD pipelines, Semaphore SMS is DISABLED by default.
+
+- In Local / Development / Testing:
+  Leave `SEMAPHORE_ENABLED=false` (or unset). Any SMS dispatch calls run in
+  dry-run mode: phone numbers are still validated and normalized, the message
+  is logged into `storage/logs/laravel.log`, and zero tokens are consumed.
+
+- In Production:
+  You MUST explicitly set `SEMAPHORE_ENABLED=true` in `backend/.env`. If this
+  setting is omitted or set to false, parent SMS messages will NOT be transmitted
+  over the cellular network.
+
+Required `.env` settings:
+  SEMAPHORE_ENABLED=true
+  SEMAPHORE_API_KEY="your-production-semaphore-api-key"
+  SEMAPHORE_SENDER_NAME="VIOLA"
+
+Note on Sender Name:
+Ensure the `SEMAPHORE_SENDER_NAME` is registered and approved on your Semaphore
+account. If using a standard/unregistered sender name on a free tier account,
+Semaphore will default to the system sender name or require approval.
+
+--------------------------------------------------------------------------------
+8. AI-ASSISTED TEXT DRAFTING (OPTIONAL EXTERNAL SERVICE)
+--------------------------------------------------------------------------------
+VIOLA includes an integrated AI text enhancement engine that allows teachers
+and guidance counselors to transform informal or rough drafts into formal,
+objective documentation with a single click.
+
+A. Privacy and safe use:
+   - AI enhancement is disabled by default (`AI_ENABLED=false`). Keep it disabled
+     unless the school has approved the provider and reviewed its data-processing,
+     retention, and account settings for student information.
+   - When enabled, draft text is sent to the configured external AI provider.
+     The application attempts to redact provided names, 12-digit LRNs, Philippine
+     mobile numbers, email addresses, and some grade/section patterns. This is
+     best-effort filtering, not a guarantee that all identifying or sensitive
+     information is removed.
+   - Staff must not include student names, identifying details, or unnecessary
+     sensitive information in drafts. Staff must review the generated text and
+     remain responsible for the accuracy and final content of official records.
+   - Do not use AI output to make or automate disciplinary decisions.
+
+B. Provider Configuration (Default: Google Gemini):
+   Obtain an API key from Google AI Studio (https://aistudio.google.com/).
+   Only after school approval, configure the following in `backend/.env`:
+
+     AI_ENABLED=true
+     AI_PROVIDER=gemini
+     GEMINI_API_KEY="your-production-gemini-api-key"
+     GEMINI_MODEL="gemini-3.1-flash-lite"  <-- or your preferred model
+     AI_TEMPERATURE=0.3
+     AI_MAX_TOKENS=1024
+     AI_REQUEST_TIMEOUT=20
+     AI_RATE_LIMIT_PER_MINUTE=20
+
+   Note on Model Selection:
+   - `gemini-3.1-flash-lite` is recommended for fast response
+     times, cost efficiency, and strong compliance with factual instructions.
+   - If `GEMINI_API_KEY` or `GEMINI_MODEL` is omitted, the user interface will
+     gracefully notify staff that the AI service is not yet configured, keeping
+     their typed draft completely intact.
+
+C. SSL Certificate Prerequisite (Fixing cURL error 60):
+   When deploying on Windows Server or minimal PHP environments without an
+   active Certificate Authority bundle, outbound HTTPS requests to Google
+   APIs may fail with:
+   "cURL error 60: SSL certificate problem: unable to get local issuer certificate".
+
+   To resolve this:
+   1. Download the official Mozilla CA bundle: https://curl.se/ca/cacert.pem
+   2. Save to a permanent location (e.g., `C:\php\extras\ssl\cacert.pem`).
+   3. Update your server's `php.ini`:
+        curl.cainfo = "C:\php\extras\ssl\cacert.pem"
+        openssl.cafile = "C:\php\extras\ssl\cacert.pem"
+   4. Restart PHP-FPM / web server.
+
+D. Model Provider Adapter Extensibility:
+   The backend uses an adapter architecture (`App\Services\Ai\Contracts\AiProviderInterface`).
+   To switch to an alternative provider in the future:
+   - OpenAI:
+       Set `AI_PROVIDER=openai`, `OPENAI_API_KEY=...`, `OPENAI_MODEL=gpt-4o-mini`.
+   - Testing / Offline:
+       Set `AI_PROVIDER=mock` to run offline without consuming external tokens.
+
+--------------------------------------------------------------------------------
+9. REAL-TIME BROADCASTING & REVERB WEBSOCKET DAEMON
+--------------------------------------------------------------------------------
+VIOLA uses Laravel Reverb for real-time notifications (instant violation alerts
+to counselors, status changes, and notification bell badges).
+
+A. Start the Reverb Daemon:
+   In production, the Reverb server must run as a managed persistent daemon:
+
+     php artisan reverb:start
+
+B. Process Manager Setup (Supervisor on Linux):
+   Create `/etc/supervisor/conf.d/reverb.conf`:
+
+     [program:reverb]
+     process_name=%(program_name)s
+     command=php /var/www/viola/backend/artisan reverb:start --host=0.0.0.0 --port=8080
+     autostart=true
+     autorestart=true
+     stopasgroup=true
+     killasgroup=true
+     user=www-data
+     numprocs=1
+     redirect_stderr=true
+     stdout_logfile=/var/www/viola/backend/storage/logs/reverb.log
+     stopwaitsecs=3600
+
+   Then reload Supervisor:
+     sudo supervisorctl reread
+     sudo supervisorctl update
+     sudo supervisorctl start reverb
+
+C. Reverse Proxy (Nginx) Configuration:
+   Route incoming WebSocket connections to Reverb:
+
+     location /app {
+         proxy_pass http://127.0.0.1:8080;
+         proxy_http_version 1.1;
+         proxy_set_header Upgrade $http_upgrade;
+         proxy_set_header Connection "Upgrade";
+         proxy_set_header Host $host;
+         proxy_cache_bypass $http_upgrade;
+     }
+
+--------------------------------------------------------------------------------
+10. CRYPTOGRAPHIC URL OBFUSCATION (IdHasher)
+--------------------------------------------------------------------------------
+VIOLA protects student and violation URLs against sequential ID guessing,
+scraping, and unauthorized enumeration (OWASP A01: Broken Access Control).
+
+- Internal auto-increment IDs (e.g., student ID 42) are never directly exposed
+  in public endpoints or client URLs.
+- The `App\Services\IdHasher` service encrypts database integers into fixed-length,
+  tamper-proof 16-byte base64url tokens using AES-128-ECB keyed directly from
+  Laravel's `APP_KEY`.
+- Tampered or fabricated URL tokens fail decryption with checksum validation and
+  are safely rejected with 404 Not Found.
+
+CRITICAL DEPLOYMENT RULE:
+`APP_KEY` must remain strictly persistent across all production deployments and
+updates. Do not re-run `php artisan key:generate` on an active database, as it
+will invalidate all existing shared links, bookmarks, and encrypted tokens.
+
+--------------------------------------------------------------------------------
+11. FRONTEND ENVIRONMENT CONFIGURATION & PRODUCTION BUILD
+--------------------------------------------------------------------------------
+All API endpoints and WebSocket channels in the VIOLA frontend are centralized
+and driven via environment variables.
+
+IMPORTANT: Vite embeds `VITE_*` environment variables statically into client
+JavaScript bundles at compile time. Whenever `frontend/.env` is modified, you
+MUST re-run `npm run build` for changes to take effect in production.
+
+A. Environment Setup:
+   Copy the example environment template in the `frontend` directory:
+
+     cd frontend
+     cp .env.example .env
+
+B. Production Environment Parameters (`frontend/.env`):
+   Configure the following parameters for your production domain:
+
+     VITE_API_URL="https://your-viola-domain.com/api"
+     VITE_REVERB_APP_KEY="your_reverb_app_key"
+     VITE_REVERB_HOST="your-viola-domain.com"
+     VITE_REVERB_PORT=443
+     VITE_REVERB_SCHEME="https"
+
+   Configuration Notes:
+   - `VITE_API_URL`: Must include the `/api` route suffix and HTTPS protocol.
+     This replaces all development fallbacks (`http://127.0.0.1:8000/api`).
+   - `VITE_REVERB_SCHEME`: Setting to `https` automatically enables `forceTLS: true`
+     in Laravel Echo, preventing mixed-content WebSocket blocking in browsers.
+   - `VITE_REVERB_PORT`: Typically 443 when routing WebSockets through Nginx/reverse
+     proxy, or 8080 if pointing directly to a dedicated port.
+
+C. Build Production Assets:
+   Compile the optimized production bundle:
+
+     npm install
+     npm run build
+
+   The compiled single-page application will be generated in `frontend/dist/`.
+   Point your web server (e.g., Nginx `root /var/www/viola/frontend/dist;`) to serve
+   this directory with SPA fallback routing:
+
+     location / {
+         try_files $uri $uri/ /index.html;
+     }
+12. HOSTINGER SHARED-HOSTING DEPLOYMENT
+--------------------------------------------------------------------------------
+The repository contains a Laravel API (`backend/`) and a React SPA (`frontend/`).
+For a single Hostinger website, point the website document root to
+`backend/public`. Keep the rest of the Laravel project and its `.env` outside
+the public web root.
+
+A. Verify the hosting plan before deployment:
+   - Select PHP 8.4.1 or newer in hPanel; `backend/composer.json` requires PHP ^8.4.1
+     and pins Composer dependency resolution to PHP 8.4.1 so the lock file remains
+     installable on PHP 8.4 hosts. After changing dependencies, regenerate and
+     test `composer.lock` with this platform setting before uploading.
+   - Create a MySQL database and user in hPanel.
+   - Enable SSH access and verify that Composer is available.
+   - Use the temporary `hostingersite.com` address for initial testing if no
+     custom domain is connected yet.
+
+B. Initial deployment when the document root must remain `public_html`:
+   - Keep the Laravel application outside the website folder, for example in
+     `/home/<account>/viola_app`. Do not reuse another website's application
+     folder.
+   - Extract the backend upload bundle into this private folder. The bundle
+     contains the Laravel source, built `public/portal` frontend, a renamed
+     `env.hostinger.example` template, and deployment entry-point files. It
+     excludes `.env`, Composer `vendor/`, Node dependencies, and local storage.
+   - Copy `env.hostinger.example` to `.env` in the private folder. Replace all
+     `REPLACE_WITH_HOSTINGER_...` database values with the values shown in
+     hPanel. Keep `.env` private and never copy it to `public_html`.
+   - Create Laravel's writable storage directories and install dependencies:
+
+       cd ~/viola_app
+       mkdir -p storage/app/private storage/app/public storage/framework/cache/data storage/framework/sessions storage/framework/views storage/logs bootstrap/cache
+       composer install --no-dev --optimize-autoloader
+
+   - In `public_html`, install `deployment/hostinger-index.php` as `index.php`,
+     install `deployment/hostinger.htaccess` as `.htaccess`, and copy the
+     private app's `public/portal` directory into `public_html/portal`.
+     The entry point resolves `~/viola_app` from the domain folder layout
+     shown in the Hostinger SSH session. Keep the rest of Laravel private.
+   - Since the existing `public_html` files were backed up, rename its old
+     `index.html` after verifying the new entry point is present; otherwise
+     Apache may serve the old static page instead of Laravel.
+   - Ensure `storage/` and `bootstrap/cache/` are writable by PHP.
+   - Keep `config/view.php` from the upload bundle in place, and ensure
+     `storage/framework/views` exists and is writable before running
+     `php artisan optimize`.
+   - Only during first-time setup, after `.env` is configured and Composer
+     succeeds, generate an application key if `APP_KEY` is empty, run migrations,
+     and create the initial administrator:
+
+       php artisan migrate --seed --force
+       php artisan storage:link
+       php artisan optimize
+
+     Generate `APP_KEY` once only. Run `php artisan key:generate` only if no key
+     has ever been set for this installation. Never replace an existing key
+     during redeployment. Run `php artisan make:admin` once only, interactively,
+     to create the first Guidance account; it creates a new account each time.
+     Use the command's hidden password prompt rather than a password in shell
+     arguments.
+
+   - Ensure `storage/` and `bootstrap/cache/` are writable by PHP.
+
+C. Build and install the React frontend:
+   - From `frontend/`, `.env.production` should contain `VITE_API_URL=/api`
+     for the same-site setup. The repository includes this local build setting
+     and an `.env.production.example` template.
+   - Run `npm run build:hostinger`. This builds the SPA into
+     `backend/public/portal`, which is excluded from Git. The direct-upload
+     bundle includes this built output. If rebuilding later, copy the resulting
+     `backend/public/portal` directory to the private app and
+     `public_html/portal`.
+   - Laravel serves the SPA for browser routes while API requests continue to
+     use `/api`.
+
+D. Shared-hosting limitations:
+   - Laravel Reverb needs a persistent WebSocket process. If the plan cannot
+     keep `php artisan reverb:start` running, live push updates require a
+     separate WebSocket host or a VPS; ordinary API-driven features can still
+     work.
+   - The Laravel project root and `.env` must remain outside `public_html`.
+
+E. Redeploying an existing website:
+   - Confirm the deployment target, take and verify a database backup, and keep
+     a copy of the currently deployed application and portal assets for rollback.
+   - Upload the new application files and built `public/portal` assets without
+     replacing the server's `.env`, changing `APP_KEY`, or overwriting user data.
+   - From the existing private application directory, install production
+     dependencies with `composer install --no-dev --optimize-autoloader`.
+   - Review pending migrations before applying them. Check any migration
+     preconditions first; do not delete or alter existing records to force a
+     migration through. Apply approved migrations with `php artisan migrate
+     --force`, then run `php artisan optimize`.
+   - Verify the portal login, API health, Guidance/Teacher/Parent access,
+     email and SMS test delivery, and the deployed asset version. If a check
+     fails, restore the backed-up release and follow the database rollback plan.
+   - Never run `php artisan key:generate` or `php artisan make:admin` as part of
+     a routine redeployment.
+
+--------------------------------------------------------------------------------
+13. PRODUCTION PRE-FLIGHT VERIFICATION CHECKLIST
+--------------------------------------------------------------------------------
+Before opening the VIOLA portal to school staff and parents, verify:
+
+  [ ] 1. `APP_ENV=production` and `APP_DEBUG=false` in `backend/.env`.
+  [ ] 2. `APP_KEY` is generated and saved securely.
+  [ ] 3. Migrations and lookup seeders executed (`php artisan migrate --seed`).
+  [ ] 4. Initial Guidance Administrator created via `php artisan make:admin`.
+  [ ] 5. Outbound email configured and invitation/recovery delivery tested.
+  [ ] 6. Semaphore SMS verified with `SEMAPHORE_ENABLED=true` and active credits.
+  [ ] 7. AI remains disabled unless the school approves the provider and its data handling.
+  [ ] 8. Outbound SSL CA bundle verified in `php.ini` (`curl.cainfo`).
+  [ ] 9. Reverb WebSocket daemon running under Supervisor/systemd.
+  [ ] 10. Storage directories writable: `storage/` and `bootstrap/cache/`.
+  [ ] 11. Frontend `.env` configured with production `VITE_API_URL` and `VITE_REVERB_*`.
+  [ ] 12. Frontend built with production bundle (`npm run build`).
+  [ ] 13. Frontend built for Hostinger (`npm run build:hostinger`) and uploaded.
+  [ ] 14. Portal login and core role-based workflows verified over HTTPS.
+  [ ] 15. Client-facing portal URL confirmed and shared without passwords.
+
+================================================================================

@@ -26,13 +26,15 @@ class NotificationController extends Controller
             ->take(20)
             ->get()
             ->map(function ($notification) {
+                $encodedId = \App\Services\IdHasher::encode($notification->id);
                 return [
-                    'id' => (string) $notification->id,
+                    'id' => $encodedId,
+                    'hashId' => $encodedId,
                     'title' => $notification->title,
                     'message' => $notification->message,
                     'time' => $notification->created_at,
                     'type' => $notification->type,
-                    'violationId' => $notification->violation_id,
+                    'violationId' => $notification->violation_id ? \App\Services\IdHasher::encode($notification->violation_id) : null,
                     'status' => $notification->status,
                     'read_at' => $notification->read_at,
                     'read' => $notification->read_at !== null,
@@ -79,7 +81,7 @@ class NotificationController extends Controller
         return response()->json([
             'message' => 'Notification marked as read.',
             'data' => [
-                'id' => (string) $notification->id,
+                'id' => \App\Services\IdHasher::encode($notification->id),
                 'read_at' => $notification->read_at,
                 'read' => true,
             ],

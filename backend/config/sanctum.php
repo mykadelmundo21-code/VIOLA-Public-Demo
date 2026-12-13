@@ -54,6 +54,21 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Personal Access Token Lifetimes
+    |--------------------------------------------------------------------------
+    |
+    | Bearer tokens receive an explicit expires_at timestamp when issued.
+    | Keep Sanctum's global expiration null so the remembered-token lifetime
+    | can exceed the standard-token lifetime.
+    |
+    */
+
+    'token_lifetime_hours' => (int) env('SANCTUM_TOKEN_LIFETIME_HOURS', 24),
+
+    'remember_token_lifetime_days' => (int) env('SANCTUM_REMEMBER_TOKEN_LIFETIME_DAYS', 30),
+
+    /*
+    |--------------------------------------------------------------------------
     | Token Prefix
     |--------------------------------------------------------------------------
     |

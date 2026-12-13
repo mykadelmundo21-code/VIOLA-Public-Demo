@@ -2,8 +2,9 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\Student;
+use App\Models\StudentEnrollment;
 use App\Models\Violation;
+use App\Services\IdHasher;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -19,15 +20,21 @@ class TeacherDashboardController extends Controller
             ], 403);
         }
 
-        // Students assigned to this teacher
-        $totalStudents = Student::where(
+        $currentSchoolYear = StudentEnrollment::currentSchoolYear();
+
+        // Active students assigned to this teacher for the current school year
+        $totalStudents = StudentEnrollment::where(
             'teacher_id',
             $teacher->id
-        )->count();
+        )
+            ->where('school_year', $currentSchoolYear)
+            ->where('status', 'active')
+            ->count();
 
         // Violations reported by this teacher
         $teacherViolations = Violation::with([
             'student',
+            'enrollment.student',
             'violationType',
         ])
             ->where('reported_by', $teacher->id);
@@ -55,23 +62,28 @@ class TeacherDashboardController extends Controller
             ->take(5)
             ->get()
             ->map(function ($violation) {
-                $student = $violation->student;
+                $enrollment = $violation->enrollment;
+                $student = $enrollment?->student
+                    ?? $violation->student;
 
                 return [
-                    'id' => $violation->id,
+                    'id' => IdHasher::encode($violation->id),
 
                     'studentName' => $student
                         ? trim(
-                            $student->first_name . ' ' .
+                            $student->first_name.' '.
                             ($student->middle_name
-                                ? $student->middle_name . ' '
-                                : '') .
+                                ? $student->middle_name.' '
+                                : '').
                             $student->last_name
                         )
                         : 'Unknown Student',
 
                     'studentId' => $student?->student_id
                         ?? 'N/A',
+
+                    'schoolYear' => $enrollment?->school_year
+                        ?? $student?->school_year,
 
                     'violation' => $violation->violationType?->name
                         ?? 'Violation',
@@ -84,7 +96,7 @@ class TeacherDashboardController extends Controller
                         'reported' => 'Reported',
                         'under_review' => 'Under Review',
                         'resolved' => 'Resolved',
-                        'closed' => 'Resolved',
+                        'closed' => 'Closed',
                         default => ucfirst(
                             str_replace(
                                 '_',
@@ -104,6 +116,8 @@ class TeacherDashboardController extends Controller
                 'pending_reports' => $pendingReports,
                 'resolved_reports' => $resolvedReports,
             ],
+
+            'current_school_year' => $currentSchoolYear,
 
             'recent_violations' => $recentViolations,
         ]);

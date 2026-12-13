@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Services\IdHasher;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -17,20 +18,60 @@ class ParentDashboardController extends Controller
             ], 403);
         }
 
-        $student = $parent->children()
-            ->with([
-                'violations' => function ($query) {
-                    $query
-                        ->with('violationType')
-                        ->orderByDesc('incident_at');
-                },
-            ])
+        $validated = $request->validate([
+            'student_id' => ['sometimes', 'string'],
+        ]);
+
+        $children = $parent->children()
+            ->with('currentEnrollment')
             ->orderBy('last_name')
             ->orderBy('first_name')
-            ->first();
+            ->orderBy('students.id')
+            ->get();
 
-        if (!$student) {
+        $childrenData = $children
+            ->map(function ($child): array {
+                $enrollment = $child->currentEnrollment;
+
+                return [
+                    'id' => IdHasher::encode($child->id),
+                    'name' => trim(
+                        $child->first_name.' '.
+                        ($child->middle_name
+                            ? $child->middle_name.' '
+                            : '').
+                        $child->last_name
+                    ),
+                    'student_id' => $child->student_id,
+                    'grade' => $enrollment?->grade_level
+                        ?? $child->grade_level,
+                    'section' => $enrollment?->section
+                        ?? $child->section,
+                    'school_year' => $enrollment?->school_year
+                        ?? $child->school_year,
+                    'status' => $enrollment?->status
+                        ?? $child->status,
+                ];
+            })
+            ->values();
+
+        $studentId = isset($validated['student_id'])
+            ? IdHasher::decode($validated['student_id'])
+            : null;
+
+        $student = isset($validated['student_id'])
+            ? $children->firstWhere('id', $studentId)
+            : $children->first();
+
+        if (isset($validated['student_id']) && ! $student) {
             return response()->json([
+                'message' => 'The selected student is not linked to this parent account.',
+            ], 404);
+        }
+
+        if (! $student) {
+            return response()->json([
+                'children' => [],
                 'student' => null,
                 'statistics' => [
                     'total_violations' => 0,
@@ -41,13 +82,21 @@ class ParentDashboardController extends Controller
             ]);
         }
 
-        $violations = $student->violations;
+        $enrollment = $student->currentEnrollment;
+        $violationsQuery = $enrollment
+            ? $enrollment->violations()
+            : $student->violations();
+        $violations = $violationsQuery
+            ->with('violationType')
+            ->orderByDesc('incident_at')
+            ->orderByDesc('id')
+            ->get();
 
         $recentViolations = $violations
             ->take(5)
             ->map(function ($violation) {
                 return [
-                    'id' => $violation->id,
+                    'id' => IdHasher::encode($violation->id),
                     'type' => $violation->violationType?->name
                         ?? 'Violation',
                     'date' => $violation->incident_at
@@ -71,20 +120,27 @@ class ParentDashboardController extends Controller
             ->values();
 
         return response()->json([
+            'children' => $childrenData,
+
             'student' => [
-                'id' => $student->id,
+                'id' => IdHasher::encode($student->id),
+                'enrollment_id' => $enrollment ? IdHasher::encode($enrollment->id) : null,
                 'name' => trim(
-                    $student->first_name . ' ' .
+                    $student->first_name.' '.
                     ($student->middle_name
-                        ? $student->middle_name . ' '
-                        : '') .
+                        ? $student->middle_name.' '
+                        : '').
                     $student->last_name
                 ),
                 'student_id' => $student->student_id,
-                'grade' => $student->grade_level,
-                'section' => $student->section,
-                'school_year' => $student->school_year,
-                'status' => $student->status,
+                'grade' => $enrollment?->grade_level
+                    ?? $student->grade_level,
+                'section' => $enrollment?->section
+                    ?? $student->section,
+                'school_year' => $enrollment?->school_year
+                    ?? $student->school_year,
+                'status' => $enrollment?->status
+                    ?? $student->status,
             ],
 
             'statistics' => [

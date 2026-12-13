@@ -3,10 +3,10 @@
 namespace App\Http\Controllers;
 
 use App\Events\UserNotification;
+use App\Models\StudentEnrollment;
 use App\Models\Violation;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Validation\Rule;
@@ -18,24 +18,31 @@ class GuidanceViolationController extends Controller
     ): JsonResponse {
         $user = $request->user();
 
-        if (!$user) {
+        if (! $user) {
             return response()->json([
                 'message' => 'Unauthenticated.',
             ], 401);
         }
 
-        if ($user->role !== 'guidance') {
+        if (! $user->isGuidance()) {
             return response()->json([
                 'message' => 'Unauthorized.',
             ], 403);
         }
 
-        $violations =
-            Violation::with([
-                'student',
-                'violationType',
-                'reportedBy',
-            ])
+        $violationsQuery = Violation::with([
+            'student',
+            'enrollment.student',
+            'violationType',
+            'reportedBy',
+        ])->withCount('evidenceFiles');
+        $totalViolations = Violation::query()->count();
+
+        if (! $request->boolean('include_closed')) {
+            $violationsQuery->where('status', '!=', 'closed');
+        }
+
+        $violations = $violationsQuery
                 ->orderByDesc(
                     'incident_at'
                 )
@@ -45,93 +52,88 @@ class GuidanceViolationController extends Controller
                     function (
                         Violation $violation
                     ) {
-                        $student =
-                            $violation->student;
+                        $enrollment = $violation->enrollment;
+                        $student = $enrollment?->student
+                            ?? $violation->student;
 
                         $studentName =
                             $student
                                 ? trim(
-                                    $student->first_name .
-                                        ' ' .
+                                    $student->first_name.
+                                        ' '.
                                         (
                                             $student->middle_name
-                                                ? $student->middle_name .
+                                                ? $student->middle_name.
                                                     ' '
                                                 : ''
-                                        ) .
+                                        ).
                                         $student->last_name
                                 )
                                 : 'Unknown Student';
 
                         return [
-                            'id' =>
-                                $violation->id,
+                            'id' => \App\Services\IdHasher::encode($violation->id),
 
-                            'studentDbId' =>
-                                $student?->id,
+                            'enrollmentId' => \App\Services\IdHasher::encode($violation->enrollment_id),
 
-                            'studentId' =>
-                                $student?->student_id,
+                            'studentId' => $student?->student_id,
 
-                            'studentName' =>
-                                $studentName,
+                            'studentName' => $studentName,
 
-                            'gradeLevel' =>
-                                $student?->grade_level,
+                            'gradeLevel' => $enrollment?->grade_level
+                                ?? $student?->grade_level,
 
-                            'section' =>
-                                $student?->section,
+                            'section' => $enrollment?->section
+                                ?? $student?->section,
 
-                            'violationType' =>
-                                $violation
-                                    ->violationType
-                                    ?->name ??
+                            'schoolYear' => $enrollment?->school_year
+                                ?? $student?->school_year,
+
+                            'violationType' => $violation
+                                ->violationType
+                                ?->name ??
                                 'Unknown Violation',
 
-                            'category' =>
-                                $violation
-                                    ->violationType
-                                    ?->category,
+                            'category' => $violation
+                                ->violationType
+                                ?->category,
 
-                            'date' =>
-                                $violation
-                                    ->incident_at
-                                    ?->format(
-                                        'M d, Y'
-                                    ),
+                            'date' => $violation
+                                ->incident_at
+                                ?->format(
+                                    'M d, Y'
+                                ),
 
-                            'incidentAt' =>
-                                $violation
-                                    ->incident_at
-                                    ?->format(
-                                        'Y-m-d H:i:s'
-                                    ),
+                            'incidentAt' => $violation
+                                ->incident_at
+                                ?->format(
+                                    'Y-m-d H:i:s'
+                                ),
 
-                            'location' =>
-                                $violation->location,
+                            'location' => $violation->location,
 
-                            'description' =>
-                                $violation->description,
+                            'description' => $violation->description,
 
-                            'reportedBy' =>
-                                $violation
-                                    ->reportedBy
-                                    ?->name ??
-                                'Unknown',
+                            'hasEvidence' => (bool) $violation->evidence_path
+                                || $violation->evidence_files_count > 0,
 
-                            'reportedByEmail' =>
-                                $violation
-                                    ->reportedBy
-                                    ?->email,
+                            'reportedBy' => $violation->reporter_display_name,
 
-                            'status' =>
-                                $violation->status,
+                            'reportedByEmail' => $violation
+                                ->reportedBy
+                                ?->email,
+
+                            'status' => $violation->status,
+
+                            'notifyAdviser' => (bool) $violation->notify_adviser,
                         ];
                     }
                 )
                 ->values();
 
         return response()->json([
+            'current_school_year' => StudentEnrollment::currentSchoolYear(),
+            'total_violations' => $totalViolations,
             'data' => $violations,
         ]);
     }
@@ -142,13 +144,13 @@ class GuidanceViolationController extends Controller
     ): JsonResponse {
         $user = $request->user();
 
-        if (!$user) {
+        if (! $user) {
             return response()->json([
                 'message' => 'Unauthenticated.',
             ], 401);
         }
 
-        if ($user->role !== 'guidance') {
+        if (! $user->isGuidance()) {
             return response()->json([
                 'message' => 'Unauthorized.',
             ], 403);
@@ -181,6 +183,7 @@ class GuidanceViolationController extends Controller
 
         $violation->load([
             'student',
+            'enrollment.teacher',
             'violationType',
             'reportedBy',
         ]);
@@ -191,14 +194,14 @@ class GuidanceViolationController extends Controller
         $studentName =
             $student
                 ? trim(
-                    $student->first_name .
-                        ' ' .
+                    $student->first_name.
+                        ' '.
                         (
                             $student->middle_name
-                                ? $student->middle_name .
+                                ? $student->middle_name.
                                     ' '
                                 : ''
-                        ) .
+                        ).
                         $student->last_name
                 )
                 : 'Unknown Student';
@@ -215,62 +218,47 @@ class GuidanceViolationController extends Controller
         ) {
             $statusLabel =
                 match ($newStatus) {
-                    'reported' =>
-                        'For Review',
+                    'reported' => 'For Review',
 
-                    'under_review' =>
-                        'Under Review',
+                    'under_review' => 'Under Review',
 
-                    'resolved' =>
-                        'Resolved',
+                    'resolved' => 'Resolved',
 
-                    'closed' =>
-                        'Closed',
+                    'closed' => 'Closed',
 
-                    default =>
-                        ucfirst(
-                            str_replace(
-                                '_',
-                                ' ',
-                                $newStatus
-                            )
-                        ),
+                    default => ucfirst(
+                        str_replace(
+                            '_',
+                            ' ',
+                            $newStatus
+                        )
+                    ),
                 };
 
             $title =
                 match ($newStatus) {
-                    'reported' =>
-                        'Violation report updated',
+                    'reported' => 'Violation report updated',
 
-                    'under_review' =>
-                        'Violation report under review',
+                    'under_review' => 'Violation report under review',
 
-                    'resolved' =>
-                        'Violation report resolved',
+                    'resolved' => 'Violation report resolved',
 
-                    'closed' =>
-                        'Violation report closed',
+                    'closed' => 'Violation report closed',
 
-                    default =>
-                        'Violation report updated',
+                    default => 'Violation report updated',
                 };
 
             $message =
                 match ($newStatus) {
-                    'reported' =>
-                        "{$studentName}'s {$violationName} report is currently for review.",
+                    'reported' => "{$studentName}'s {$violationName} report is currently for review.",
 
-                    'under_review' =>
-                        "{$studentName}'s {$violationName} report is now under review by the Guidance Office.",
+                    'under_review' => "{$studentName}'s {$violationName} report is now under review by the Guidance Office.",
 
-                    'resolved' =>
-                        "{$studentName}'s {$violationName} case has been resolved by the Guidance Office.",
+                    'resolved' => "{$studentName}'s {$violationName} case has been resolved by the Guidance Office.",
 
-                    'closed' =>
-                        "{$studentName}'s {$violationName} case has been closed by the Guidance Office.",
+                    'closed' => "{$studentName}'s {$violationName} case has been closed by the Guidance Office.",
 
-                    default =>
-                        "{$studentName}'s {$violationName} report has been updated by the Guidance Office.",
+                    default => "{$studentName}'s {$violationName} report has been updated by the Guidance Office.",
                 };
 
             $incidentDate =
@@ -285,35 +273,58 @@ class GuidanceViolationController extends Controller
             $description =
                 $violation->description;
 
-            $teacher =
-                $violation->reportedBy;
+            $isReportedByGuidance = (bool) $violation->reportedBy?->isGuidance();
+            $advisoryTeacher = $violation->enrollment?->teacher ?? $student?->teacher;
+
+            $teachersToNotify = collect();
+
+            if ($isReportedByGuidance) {
+                if ($violation->notify_adviser && $advisoryTeacher) {
+                    $teachersToNotify->push([
+                        'user' => $advisoryTeacher,
+                        'isAdviser' => true,
+                    ]);
+                }
+            } else {
+                if ($violation->reportedBy) {
+                    $isAlsoAdviser = $advisoryTeacher && (int) $advisoryTeacher->id === (int) $violation->reportedBy->id;
+                    $teachersToNotify->push([
+                        'user' => $violation->reportedBy,
+                        'isAdviser' => $isAlsoAdviser,
+                    ]);
+                }
+
+                if ($advisoryTeacher && (! $violation->reportedBy || (int) $advisoryTeacher->id !== (int) $violation->reportedBy->id)) {
+                    $teachersToNotify->push([
+                        'user' => $advisoryTeacher,
+                        'isAdviser' => true,
+                    ]);
+                }
+            }
 
             /*
              * ============================
-             * TEACHER
+             * TEACHER / ADVISER
              * Website + Email
              * ============================
              */
 
-            if ($teacher) {
+            foreach ($teachersToNotify as $recipient) {
+                $teacher = $recipient['user'];
+                $isAdviser = $recipient['isAdviser'];
+
+                $teacherTitle = $title;
+                $teacherMessage = ($isReportedByGuidance || $isAdviser)
+                    ? "{$studentName}'s {$violationName} case has been updated by the Guidance Office to {$statusLabel}."
+                    : $message;
+
                 UserNotification::dispatch(
-                    userId:
-                        (int) $teacher->id,
-
-                    title:
-                        $title,
-
-                    message:
-                        $message,
-
-                    type:
-                        'violation',
-
-                    violationId:
-                        (int) $violation->id,
-
-                    status:
-                        $newStatus,
+                    userId: (int) $teacher->id,
+                    title: $teacherTitle,
+                    message: $teacherMessage,
+                    type: 'violation',
+                    violationId: (int) $violation->id,
+                    status: $newStatus,
                 );
 
                 if ($teacher->email) {
@@ -327,13 +338,20 @@ class GuidanceViolationController extends Controller
                             $incidentDate,
                             $location,
                             $description,
-                            $message
+                            $teacherMessage,
+                            $isReportedByGuidance,
+                            $isAdviser
                         ) {
+                            $subjectPrefix = ($isReportedByGuidance || $isAdviser)
+                                ? "VIOLA - Student Violation Report {$statusLabel}"
+                                : "VIOLA - Violation Report {$statusLabel}";
+                            $emailIntro = ($isReportedByGuidance || $isAdviser)
+                                ? 'The violation report involving your advisory student <strong style="color:#111827;">'.e($studentName).'</strong> has been updated by the Guidance Office.'
+                                : 'The violation report you submitted for <strong style="color:#111827;">'.e($studentName).'</strong> has been updated by the Guidance Office.';
+
                             $mail
                                 ->to($teacher->email)
-                                ->subject(
-                                    "VIOLA - Violation Report {$statusLabel}"
-                                )
+                                ->subject($subjectPrefix)
                                 ->html(
                                     '
                                     <div style="font-family:Arial,Helvetica,sans-serif;max-width:600px;margin:0 auto;padding:30px;background:#f3f4f6;color:#111827;">
@@ -348,61 +366,57 @@ class GuidanceViolationController extends Controller
                                             </p>
 
                                             <h2 style="color:#111827;">
-                                                ' . e($statusLabel) . '
+                                                '.e($statusLabel).'
                                             </h2>
 
                                             <p style="color:#6b7280;line-height:1.6;">
-                                                The violation report you submitted for
-                                                <strong style="color:#111827;">
-                                                    ' . e($studentName) . '
-                                                </strong>
-                                                has been updated by the Guidance Office.
+                                                '.$emailIntro.'
                                             </p>
 
                                             <div style="background:#f9fafb;border:1px solid #e5e7eb;padding:20px;margin:25px 0;border-radius:10px;">
                                                 <p style="color:#6b7280;margin:0 0 6px;">Student</p>
                                                 <p style="color:#111827;font-weight:bold;margin:0 0 16px;">
-                                                    ' . e($studentName) . '
+                                                    '.e($studentName).'
                                                 </p>
 
                                                 <p style="color:#6b7280;margin:0 0 6px;">Student ID</p>
                                                 <p style="color:#111827;font-weight:bold;margin:0 0 16px;">
-                                                    ' . e($student->student_id ?? 'Not specified') . '
+                                                    '.e($student->student_id ?? 'Not specified').'
                                                 </p>
 
                                                 <p style="color:#6b7280;margin:0 0 6px;">Grade & Section</p>
                                                 <p style="color:#111827;font-weight:bold;margin:0 0 16px;">
-                                                    ' . e(($student->grade_level ?? 'Not specified') . ' - ' . ($student->section ?? 'Not specified')) . '
+                                                    '.e(($student->grade_level ?? 'Not specified').' - '.($student->section ?? 'Not specified')).'
                                                 </p>
 
                                                 <p style="color:#6b7280;margin:0 0 6px;">Violation</p>
                                                 <p style="color:#111827;font-weight:bold;margin:0 0 16px;">
-                                                    ' . e($violationName) . '
+                                                    '.e($violationName).'
                                                 </p>
 
                                                 <p style="color:#6b7280;margin:0 0 6px;">Date & Time</p>
                                                 <p style="color:#111827;font-weight:bold;margin:0 0 16px;">
-                                                    ' . e($incidentDate) . '
+                                                    '.e($incidentDate).'
                                                 </p>
 
                                                 <p style="color:#6b7280;margin:0 0 6px;">Location</p>
                                                 <p style="color:#111827;font-weight:bold;margin:0 0 16px;">
-                                                    ' . e($location) . '
+                                                    '.e($location).'
                                                 </p>
 
                                                 <p style="color:#6b7280;margin:0 0 6px;">Description</p>
                                                 <p style="color:#111827;margin:0 0 16px;line-height:1.6;">
-                                                    ' . e($description) . '
+                                                    '.e($description).'
                                                 </p>
 
                                                 <p style="color:#6b7280;margin:0 0 6px;">Current Status</p>
                                                 <p style="color:#b91c1c;font-weight:bold;margin:0;">
-                                                    ' . e($statusLabel) . '
+                                                    '.e($statusLabel).'
                                                 </p>
                                             </div>
 
                                             <p style="color:#6b7280;line-height:1.6;">
-                                                ' . e($message) . '
+                                                '.e($teacherMessage).'
                                             </p>
 
                                             <p style="color:#9ca3af;font-size:12px;text-align:center;margin-top:30px;">
@@ -417,17 +431,11 @@ class GuidanceViolationController extends Controller
                         Log::error(
                             'VIOLA teacher violation status email failed.',
                             [
-                                'violation_id' =>
-                                    $violation->id,
+                                'violation_id' => $violation->id,
 
-                                'teacher_id' =>
-                                    $teacher->id,
+                                'teacher_id' => $teacher->id,
 
-                                'email' =>
-                                    $teacher->email,
-
-                                'error' =>
-                                    $e->getMessage(),
+                                'exception_class' => $e::class,
                             ]
                         );
                     }
@@ -453,31 +461,24 @@ class GuidanceViolationController extends Controller
                         ->get();
 
                 foreach (
-                    $parents
-                    as $parent
+                    $parents as $parent
                 ) {
                     $parentName =
                         $parent->name ??
                         'Parent/Guardian';
 
                     UserNotification::dispatch(
-                        userId:
-                            (int) $parent->id,
+                        userId: (int) $parent->id,
 
-                        title:
-                            $title,
+                        title: $title,
 
-                        message:
-                            $message,
+                        message: $message,
 
-                        type:
-                            'violation',
+                        type: 'violation',
 
-                        violationId:
-                            (int) $violation->id,
+                        violationId: (int) $violation->id,
 
-                        status:
-                            $newStatus,
+                        status: $newStatus,
                     );
 
                     if ($parent->email) {
@@ -513,20 +514,20 @@ class GuidanceViolationController extends Controller
                                                 </p>
 
                                                 <h2 style="color:#111827;">
-                                                    ' . e($statusLabel) . '
+                                                    '.e($statusLabel).'
                                                 </h2>
 
                                                 <p style="color:#6b7280;line-height:1.6;">
                                                     Dear
                                                     <strong style="color:#111827;">
-                                                        ' . e($parentName) . '
+                                                        '.e($parentName).'
                                                     </strong>,
                                                 </p>
 
                                                 <p style="color:#6b7280;line-height:1.6;">
                                                     The violation report involving your child,
                                                     <strong style="color:#111827;">
-                                                        ' . e($studentName) . '
+                                                        '.e($studentName).'
                                                     </strong>,
                                                     has been updated by the Guidance Office.
                                                 </p>
@@ -534,47 +535,47 @@ class GuidanceViolationController extends Controller
                                                 <div style="background:#f9fafb;border:1px solid #e5e7eb;padding:20px;margin:25px 0;border-radius:10px;">
                                                     <p style="color:#6b7280;margin:0 0 6px;">Student</p>
                                                     <p style="color:#111827;font-weight:bold;margin:0 0 16px;">
-                                                        ' . e($studentName) . '
+                                                        '.e($studentName).'
                                                     </p>
 
                                                     <p style="color:#6b7280;margin:0 0 6px;">Student ID</p>
                                                     <p style="color:#111827;font-weight:bold;margin:0 0 16px;">
-                                                        ' . e($student->student_id ?? 'Not specified') . '
+                                                        '.e($student->student_id ?? 'Not specified').'
                                                     </p>
 
                                                     <p style="color:#6b7280;margin:0 0 6px;">Grade & Section</p>
                                                     <p style="color:#111827;font-weight:bold;margin:0 0 16px;">
-                                                        ' . e(($student->grade_level ?? 'Not specified') . ' - ' . ($student->section ?? 'Not specified')) . '
+                                                        '.e(($student->grade_level ?? 'Not specified').' - '.($student->section ?? 'Not specified')).'
                                                     </p>
 
                                                     <p style="color:#6b7280;margin:0 0 6px;">Violation</p>
                                                     <p style="color:#111827;font-weight:bold;margin:0 0 16px;">
-                                                        ' . e($violationName) . '
+                                                        '.e($violationName).'
                                                     </p>
 
                                                     <p style="color:#6b7280;margin:0 0 6px;">Date & Time</p>
                                                     <p style="color:#111827;font-weight:bold;margin:0 0 16px;">
-                                                        ' . e($incidentDate) . '
+                                                        '.e($incidentDate).'
                                                     </p>
 
                                                     <p style="color:#6b7280;margin:0 0 6px;">Location</p>
                                                     <p style="color:#111827;font-weight:bold;margin:0 0 16px;">
-                                                        ' . e($location) . '
+                                                        '.e($location).'
                                                     </p>
 
                                                     <p style="color:#6b7280;margin:0 0 6px;">Description</p>
                                                     <p style="color:#111827;margin:0 0 16px;line-height:1.6;">
-                                                        ' . e($description) . '
+                                                        '.e($description).'
                                                     </p>
 
                                                     <p style="color:#6b7280;margin:0 0 6px;">Current Status</p>
                                                     <p style="color:#b91c1c;font-weight:bold;margin:0;">
-                                                        ' . e($statusLabel) . '
+                                                        '.e($statusLabel).'
                                                     </p>
                                                 </div>
 
                                                 <p style="color:#6b7280;line-height:1.6;">
-                                                    ' . e($message) . '
+                                                    '.e($message).'
                                                 </p>
 
                                                 <p style="color:#6b7280;line-height:1.6;">
@@ -593,17 +594,11 @@ class GuidanceViolationController extends Controller
                             Log::error(
                                 'VIOLA parent violation status email failed.',
                                 [
-                                    'violation_id' =>
-                                        $violation->id,
+                                    'violation_id' => $violation->id,
 
-                                    'parent_id' =>
-                                        $parent->id,
+                                    'parent_id' => $parent->id,
 
-                                    'email' =>
-                                        $parent->email,
-
-                                    'error' =>
-                                        $e->getMessage(),
+                                    'exception_class' => $e::class,
                                 ]
                             );
                         }
@@ -615,72 +610,55 @@ class GuidanceViolationController extends Controller
         return response()->json([
             'success' => true,
 
-            'message' =>
-                'Violation status updated successfully.',
+            'message' => 'Violation status updated successfully.',
 
             'data' => [
-                'id' =>
-                    $violation->id,
+                'id' => \App\Services\IdHasher::encode($violation->id),
 
-                'studentDbId' =>
-                    $student?->id,
+                'studentDbId' => $student?->id,
 
-                'studentId' =>
-                    $student?->student_id,
+                'studentId' => $student?->student_id,
 
-                'studentName' =>
-                    $studentName,
+                'studentName' => $studentName,
 
-                'gradeLevel' =>
-                    $student?->grade_level,
+                'gradeLevel' => $student?->grade_level,
 
-                'section' =>
-                    $student?->section,
+                'section' => $student?->section,
 
-                'violationType' =>
-                    $violation
-                        ->violationType
-                        ?->name ??
+                'violationType' => $violation
+                    ->violationType
+                    ?->name ??
                     'Unknown Violation',
 
-                'category' =>
-                    $violation
-                        ->violationType
-                        ?->category,
+                'category' => $violation
+                    ->violationType
+                    ?->category,
 
-                'date' =>
-                    $violation
-                        ->incident_at
-                        ?->format(
-                            'M d, Y'
-                        ),
+                'date' => $violation
+                    ->incident_at
+                    ?->format(
+                        'M d, Y'
+                    ),
 
-                'incidentAt' =>
-                    $violation
-                        ->incident_at
-                        ?->format(
-                            'Y-m-d H:i:s'
-                        ),
+                'incidentAt' => $violation
+                    ->incident_at
+                    ?->format(
+                        'Y-m-d H:i:s'
+                    ),
 
-                'location' =>
-                    $violation->location,
+                'location' => $violation->location,
 
-                'description' =>
-                    $violation->description,
+                'description' => $violation->description,
 
-                'reportedBy' =>
-                    $violation
-                        ->reportedBy
-                        ?->name ??
-                    'Unknown',
+                'reportedBy' => $violation->reporter_display_name,
 
-                'reportedByEmail' =>
-                    $violation
-                        ->reportedBy
-                        ?->email,
+                'reportedByEmail' => $violation
+                    ->reportedBy
+                    ?->email,
 
-                'status' =>
-                    $violation->status,
+                'status' => $violation->status,
+
+                'notifyAdviser' => (bool) $violation->notify_adviser,
             ],
         ]);
     }

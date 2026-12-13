@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
+import Pagination from "../../components/Pagination";
+import usePagination from "../../hooks/usePagination";
 
 type StudentArchive = {
-  id: number;
+  id: number | string;
+  enrollmentId: number | string;
   studentId: string;
   studentName: string;
   gradeLevel: string;
@@ -12,8 +15,24 @@ type StudentArchive = {
   interventionCount: number;
 };
 
+type ClosedCase = {
+  id: number | string;
+  studentId: number | string;
+  studentNumber: string;
+  studentName: string;
+  gradeLevel?: string | null;
+  section?: string | null;
+  schoolYear?: string | null;
+  violationType: string;
+  incidentAt?: string | null;
+  closedAt?: string | null;
+  status: string;
+  interventionType?: string | null;
+  interventionStatus?: string | null;
+};
+
 type Violation = {
-  id: number;
+  id: number | string;
   violationType: string;
   category?: string | null;
   incidentAt?: string | null;
@@ -43,6 +62,7 @@ type Intervention = {
 type HistoryData = {
   student: {
     id: number;
+    enrollmentId?: number | null;
     studentId: string;
     name: string;
     firstName: string;
@@ -72,9 +92,7 @@ type HistoryData = {
   interventionCount: number;
 };
 
-const API_BASE_URL =
-  import.meta.env.VITE_API_URL ||
-  "http://127.0.0.1:8000/api";
+import { API_BASE_URL } from "../../config/api";
 
 function getAuthToken(): string | null {
   return (
@@ -85,37 +103,43 @@ function getAuthToken(): string | null {
   );
 }
 
+type SchoolYearStat = {
+  students: number;
+  violations: number;
+  interventions: number;
+};
+
+const EMPTY_VIOLATIONS: Violation[] = [];
+const EMPTY_INTERVENTIONS: Intervention[] = [];
+
 export default function GuidanceArchive() {
-  const [students, setStudents] =
-    useState<StudentArchive[]>([]);
+  const [students, setStudents] = useState<StudentArchive[]>([]);
 
-  const [schoolYears, setSchoolYears] =
-    useState<string[]>([]);
+  const [closedCases, setClosedCases] = useState<ClosedCase[]>([]);
 
-  const [selectedSchoolYear, setSelectedSchoolYear] =
-    useState("");
+  const [schoolYears, setSchoolYears] = useState<string[]>([]);
 
-  const [search, setSearch] =
-    useState("");
+  const [schoolYearStats, setSchoolYearStats] = useState<
+    Record<string, SchoolYearStat>
+  >({});
 
-  const [loading, setLoading] =
-    useState(true);
+  const [selectedSchoolYear, setSelectedSchoolYear] = useState("");
 
-  const [error, setError] =
-    useState("");
+  const [search, setSearch] = useState("");
 
-  const [historyData, setHistoryData] =
-    useState<HistoryData | null>(null);
+  const [loading, setLoading] = useState(true);
 
-  const [historyLoading, setHistoryLoading] =
-    useState(false);
+  const [error, setError] = useState("");
 
-  const [folderOpen, setFolderOpen] =
-    useState(false);
+  const [historyData, setHistoryData] = useState<HistoryData | null>(null);
 
-  const fetchArchive = async (
-    schoolYear?: string,
-  ) => {
+  const [historyLoading, setHistoryLoading] = useState(false);
+
+  const [folderOpen, setFolderOpen] = useState(false);
+
+  const [closedCasesOpen, setClosedCasesOpen] = useState(false);
+
+  const fetchArchive = async (schoolYear?: string) => {
     try {
       setLoading(true);
       setError("");
@@ -123,53 +147,40 @@ export default function GuidanceArchive() {
       const token = getAuthToken();
 
       if (!token) {
-        setError(
-          "Session expired. Please log in again.",
-        );
+        setError("Session expired. Please log in again.");
         setLoading(false);
         return;
       }
 
       const query = schoolYear
-        ? `?school_year=${encodeURIComponent(
-            schoolYear,
-          )}`
+        ? `?school_year=${encodeURIComponent(schoolYear)}`
         : "";
 
-      const response = await fetch(
-        `${API_BASE_URL}/guidance/archive${query}`,
-        {
-          method: "GET",
-          headers: {
-            Accept: "application/json",
-            Authorization: `Bearer ${token}`,
-          },
+      const response = await fetch(`${API_BASE_URL}/guidance/archive${query}`, {
+        method: "GET",
+        headers: {
+          Accept: "application/json",
+          Authorization: `Bearer ${token}`,
         },
-      );
+      });
 
       const result = await response.json();
 
       if (!response.ok) {
-        throw new Error(
-          result.message ||
-            "Failed to load archive.",
-        );
+        throw new Error(result.message || "Failed to load archive.");
       }
 
       setStudents(result.data || []);
       setSchoolYears(result.schoolYears || []);
+      if (result.schoolYearStats) {
+        setSchoolYearStats(result.schoolYearStats);
+      }
 
       if (result.selectedSchoolYear) {
-        setSelectedSchoolYear(
-          result.selectedSchoolYear,
-        );
+        setSelectedSchoolYear(result.selectedSchoolYear);
       }
     } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : "Failed to load archive.",
-      );
+      setError(err instanceof Error ? err.message : "Failed to load archive.");
     } finally {
       setLoading(false);
     }
@@ -179,9 +190,46 @@ export default function GuidanceArchive() {
     fetchArchive();
   }, []);
 
+  const fetchClosedCases = async () => {
+    try {
+      setLoading(true);
+      setError("");
+
+      const token = getAuthToken();
+
+      if (!token) {
+        setError("Session expired. Please log in again.");
+        return;
+      }
+
+      const response = await fetch(
+        `${API_BASE_URL}/guidance/archive?view=closed-cases`,
+        {
+          method: "GET",
+          headers: {
+            Accept: "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+        },
+      );
+      const result = await response.json();
+
+      if (!response.ok) {
+        throw new Error(result.message || "Failed to load closed cases.");
+      }
+
+      setClosedCases(result.data || []);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Failed to load closed cases.",
+      );
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const filteredStudents = useMemo(() => {
-    const keyword =
-      search.trim().toLowerCase();
+    const keyword = search.trim().toLowerCase();
 
     if (!keyword) {
       return students;
@@ -189,50 +237,67 @@ export default function GuidanceArchive() {
 
     return students.filter((student) => {
       return (
-        student.studentName
-          .toLowerCase()
-          .includes(keyword) ||
-        student.studentId
-          .toLowerCase()
-          .includes(keyword) ||
-        student.gradeLevel
-          .toLowerCase()
-          .includes(keyword) ||
-        student.section
-          .toLowerCase()
-          .includes(keyword)
+        student.studentName.toLowerCase().includes(keyword) ||
+        student.studentId.toLowerCase().includes(keyword) ||
+        student.gradeLevel.toLowerCase().includes(keyword) ||
+        student.section.toLowerCase().includes(keyword)
       );
     });
   }, [students, search]);
+  const filteredClosedCases = useMemo(() => {
+    const keyword = search.trim().toLowerCase();
 
-  const getYearStats = (
-    schoolYear: string,
-  ) => {
+    if (!keyword) {
+      return closedCases;
+    }
+
+    return closedCases.filter((caseRecord) =>
+      [
+        caseRecord.studentName,
+        caseRecord.studentNumber,
+        caseRecord.gradeLevel,
+        caseRecord.section,
+        caseRecord.schoolYear,
+        caseRecord.violationType,
+      ]
+        .filter(Boolean)
+        .some((value) => String(value).toLowerCase().includes(keyword)),
+    );
+  }, [closedCases, search]);
+  const archiveStudentPagination = usePagination(filteredStudents);
+  const closedCasePagination = usePagination(filteredClosedCases);
+  const archiveViolationsPagination = usePagination(
+    historyData?.violations ?? EMPTY_VIOLATIONS,
+  );
+  const archiveInterventionsPagination = usePagination(
+    historyData?.interventions ?? EMPTY_INTERVENTIONS,
+  );
+
+  const getYearStats = (schoolYear: string) => {
+    if (schoolYearStats[schoolYear]) {
+      return schoolYearStats[schoolYear];
+    }
+
     const yearStudents = students.filter(
-      (student) =>
-        student.schoolYear === schoolYear,
+      (student) => student.schoolYear === schoolYear,
     );
 
     return {
       students: yearStudents.length,
 
       violations: yearStudents.reduce(
-        (total, student) =>
-          total + student.violationCount,
+        (total, student) => total + student.violationCount,
         0,
       ),
 
       interventions: yearStudents.reduce(
-        (total, student) =>
-          total + student.interventionCount,
+        (total, student) => total + student.interventionCount,
         0,
       ),
     };
   };
 
-  const openSchoolYear = async (
-    schoolYear: string,
-  ) => {
+  const openSchoolYear = async (schoolYear: string) => {
     setSelectedSchoolYear(schoolYear);
     setSearch("");
     setFolderOpen(true);
@@ -242,14 +307,24 @@ export default function GuidanceArchive() {
 
   const backToSchoolYears = async () => {
     setFolderOpen(false);
+    setClosedCasesOpen(false);
     setSearch("");
     setSelectedSchoolYear("");
 
     await fetchArchive();
   };
 
+  const openClosedCases = async () => {
+    setFolderOpen(false);
+    setClosedCasesOpen(true);
+    setSearch("");
+
+    await fetchClosedCases();
+  };
+
   const viewHistory = async (
-    studentId: number,
+    studentId: number | string,
+    schoolYear = selectedSchoolYear,
   ) => {
     try {
       setHistoryLoading(true);
@@ -258,17 +333,13 @@ export default function GuidanceArchive() {
       const token = getAuthToken();
 
       if (!token) {
-        setError(
-          "Session expired. Please log in again.",
-        );
+        setError("Session expired. Please log in again.");
         setHistoryLoading(false);
         return;
       }
 
-      const query = selectedSchoolYear
-        ? `?school_year=${encodeURIComponent(
-            selectedSchoolYear,
-          )}`
+      const query = schoolYear
+        ? `?school_year=${encodeURIComponent(schoolYear)}`
         : "";
 
       const response = await fetch(
@@ -285,18 +356,13 @@ export default function GuidanceArchive() {
       const result = await response.json();
 
       if (!response.ok) {
-        throw new Error(
-          result.message ||
-            "Failed to load student history.",
-        );
+        throw new Error(result.message || "Failed to load student history.");
       }
 
       setHistoryData(result.data);
     } catch (err) {
       setError(
-        err instanceof Error
-          ? err.message
-          : "Failed to load student history.",
+        err instanceof Error ? err.message : "Failed to load student history.",
       );
     } finally {
       setHistoryLoading(false);
@@ -307,17 +373,10 @@ export default function GuidanceArchive() {
     setHistoryData(null);
   };
 
-  const getStatusClass = (
-    status?: string | null,
-  ) => {
-    const value =
-      (status || "").toLowerCase();
+  const getStatusClass = (status?: string | null) => {
+    const value = (status || "").toLowerCase();
 
-    if (
-      value === "resolved" ||
-      value === "completed" ||
-      value === "closed"
-    ) {
+    if (value === "resolved" || value === "completed" || value === "closed") {
       return "bg-green-50 text-green-700 dark:bg-green-950/40 dark:text-green-400";
     }
 
@@ -342,8 +401,223 @@ export default function GuidanceArchive() {
 
   return (
     <div className="space-y-7">
+      {closedCasesOpen ? (
+        <>
+          <div>
+            <button
+              type="button"
+              onClick={backToSchoolYears}
+              className="mb-5 inline-flex items-center gap-2 text-sm font-medium text-gray-500 transition hover:text-gray-900 dark:text-gray-400 dark:hover:text-white"
+            >
+              ← Back to Archive
+            </button>
 
-      {!folderOpen ? (
+            <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+              <div>
+                <p className="text-sm font-medium text-red-700 dark:text-red-400">
+                  Records Management
+                </p>
+                <h1 className="mt-1 text-2xl font-bold tracking-tight text-gray-900 dark:text-white md:text-3xl">
+                  Closed Cases
+                </h1>
+                <p className="mt-2 max-w-3xl text-sm leading-relaxed text-gray-500 dark:text-gray-400">
+                  Completed cases are kept here for reference and remain in
+                  student history.
+                </p>
+              </div>
+              <div className="text-sm text-gray-500 dark:text-gray-400">
+                {filteredClosedCases.length} case
+                {filteredClosedCases.length !== 1 ? "s" : ""}
+              </div>
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-gray-200 bg-white p-5 shadow-sm dark:border-gray-800 dark:bg-gray-900">
+            <input
+              type="text"
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              placeholder="Search student or violation..."
+              className="w-full max-w-md rounded-lg border border-gray-300 bg-white px-4 py-2.5 text-sm text-gray-900 outline-none transition placeholder:text-gray-400 focus:border-red-600 focus:ring-2 focus:ring-red-100 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-100 dark:placeholder:text-gray-500 dark:focus:border-red-500 dark:focus:ring-red-950/40"
+            />
+          </div>
+
+          {error && (
+            <div className="rounded-xl border border-red-200 bg-red-50 px-5 py-4 dark:border-red-900/50 dark:bg-red-950/30">
+              <p className="text-sm font-medium text-red-800 dark:text-red-400">
+                {error}
+              </p>
+            </div>
+          )}
+
+          <div className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm dark:border-gray-800 dark:bg-gray-900">
+            <div className="hidden overflow-x-auto sm:block">
+              <table className="w-full min-w-225 text-left text-sm">
+                <thead className="bg-gray-50 text-xs uppercase tracking-wider text-gray-500 dark:bg-gray-800/50 dark:text-gray-400">
+                  <tr>
+                    <th className="px-6 py-4 font-semibold">Student</th>
+                    <th className="px-6 py-4 font-semibold">Violation</th>
+                    <th className="px-6 py-4 font-semibold">School Year</th>
+                    <th className="px-6 py-4 font-semibold">Intervention</th>
+                    <th className="px-6 py-4 font-semibold">Closed</th>
+                    <th className="px-6 py-4 text-right font-semibold">
+                      Action
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-100 dark:divide-gray-800">
+                  {loading ? (
+                    <tr>
+                      <td colSpan={6} className="px-6 py-14 text-center">
+                        Loading closed cases...
+                      </td>
+                    </tr>
+                  ) : filteredClosedCases.length > 0 ? (
+                    closedCasePagination.pageItems.map((caseRecord) => (
+                      <tr key={caseRecord.id}>
+                        <td className="px-6 py-4">
+                          <p className="font-semibold text-gray-900 dark:text-white">
+                            {caseRecord.studentName}
+                          </p>
+                          <p className="mt-0.5 text-xs text-gray-500 dark:text-gray-400">
+                            {caseRecord.studentNumber}
+                          </p>
+                        </td>
+                        <td className="px-6 py-4 text-gray-700 dark:text-gray-300">
+                          <p>{caseRecord.violationType}</p>
+                          <p className="mt-0.5 text-xs text-gray-500 dark:text-gray-400">
+                            {caseRecord.incidentAt ||
+                              "Incident date unavailable"}
+                          </p>
+                        </td>
+                        <td className="px-6 py-4 text-gray-700 dark:text-gray-300">
+                          <p>{caseRecord.schoolYear || "—"}</p>
+                          <p className="mt-0.5 text-xs text-gray-500 dark:text-gray-400">
+                            {[caseRecord.gradeLevel, caseRecord.section]
+                              .filter(Boolean)
+                              .join(" / ") || "—"}
+                          </p>
+                        </td>
+                        <td className="px-6 py-4 text-gray-700 dark:text-gray-300">
+                          {caseRecord.interventionType
+                            ? `${caseRecord.interventionType} - ${caseRecord.interventionStatus || "—"}`
+                            : "No intervention"}
+                        </td>
+                        <td className="px-6 py-4 text-gray-700 dark:text-gray-300">
+                          {caseRecord.closedAt || "—"}
+                        </td>
+                        <td className="px-6 py-4 text-right">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              viewHistory(
+                                caseRecord.studentId,
+                                caseRecord.schoolYear || "",
+                              )
+                            }
+                            className="rounded-lg bg-red-700 px-4 py-2 text-xs font-semibold text-white transition hover:bg-red-800"
+                          >
+                            View History
+                          </button>
+                        </td>
+                      </tr>
+                    ))
+                  ) : (
+                    <tr>
+                      <td colSpan={6} className="px-6 py-14 text-center">
+                        <p className="font-semibold text-gray-700 dark:text-gray-200">
+                          No closed cases found
+                        </p>
+                        <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                          Cases appear here after their status is closed.
+                        </p>
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+            <div className="divide-y divide-gray-100 sm:hidden dark:divide-gray-800">
+              {loading ? (
+                <p className="px-4 py-10 text-center text-sm text-gray-500 dark:text-gray-400">
+                  Loading closed cases...
+                </p>
+              ) : filteredClosedCases.length === 0 ? (
+                <div className="px-4 py-10 text-center">
+                  <p className="font-semibold text-gray-700 dark:text-gray-200">
+                    No closed cases found
+                  </p>
+                  <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                    Cases appear here after their status is closed.
+                  </p>
+                </div>
+              ) : (
+                closedCasePagination.pageItems.map((caseRecord) => (
+                  <article key={caseRecord.id} className="space-y-3 p-4">
+                    <div>
+                      <p className="break-words font-semibold text-gray-900 dark:text-white">
+                        {caseRecord.studentName}
+                      </p>
+                      <p className="mt-0.5 text-xs text-gray-500 dark:text-gray-400">
+                        {caseRecord.studentNumber}
+                      </p>
+                    </div>
+                    <div className="rounded-lg bg-gray-50 p-3 dark:bg-gray-800">
+                      <p className="break-words text-sm font-medium text-gray-800 dark:text-gray-200">
+                        {caseRecord.violationType}
+                      </p>
+                      <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                        {caseRecord.incidentAt || "Incident date unavailable"}
+                      </p>
+                    </div>
+                    <div className="grid grid-cols-2 gap-3 text-xs">
+                      <div>
+                        <p className="text-gray-400 dark:text-gray-500">
+                          School year
+                        </p>
+                        <p className="mt-1 font-medium text-gray-700 dark:text-gray-300">
+                          {caseRecord.schoolYear || "—"}
+                        </p>
+                        <p className="mt-0.5 text-gray-500 dark:text-gray-400">
+                          {[caseRecord.gradeLevel, caseRecord.section]
+                            .filter(Boolean)
+                            .join(" / ") || "—"}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-gray-400 dark:text-gray-500">
+                          Closed
+                        </p>
+                        <p className="mt-1 font-medium text-gray-700 dark:text-gray-300">
+                          {caseRecord.closedAt || "—"}
+                        </p>
+                      </div>
+                    </div>
+                    <p className="text-xs text-gray-500 dark:text-gray-400">
+                      {caseRecord.interventionType
+                        ? `${caseRecord.interventionType} - ${caseRecord.interventionStatus || "—"}`
+                        : "No intervention"}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        viewHistory(
+                          caseRecord.studentId,
+                          caseRecord.schoolYear || "",
+                        )
+                      }
+                      className="viola-mobile-action"
+                    >
+                      View History
+                    </button>
+                  </article>
+                ))
+              )}
+            </div>
+            <Pagination {...closedCasePagination.pagination} />
+          </div>
+        </>
+      ) : !folderOpen ? (
         <>
           {/* PAGE HEADER */}
           <div>
@@ -368,6 +642,25 @@ export default function GuidanceArchive() {
             </div>
           )}
 
+          <button
+            type="button"
+            onClick={openClosedCases}
+            className="flex w-full items-center justify-between rounded-xl border border-gray-200 bg-white p-5 text-left shadow-sm transition hover:border-gray-300 hover:shadow-md dark:border-gray-800 dark:bg-gray-900 dark:hover:border-gray-700"
+          >
+            <span>
+              <span className="block text-xs font-medium uppercase tracking-wider text-gray-400 dark:text-gray-500">
+                Case Archive
+              </span>
+              <span className="mt-1 block font-semibold text-gray-900 dark:text-white">
+                Closed Cases
+              </span>
+              <span className="mt-1 block text-sm text-gray-500 dark:text-gray-400">
+                View completed cases removed from the active lists.
+              </span>
+            </span>
+            <span className="ml-4 text-gray-400">→</span>
+          </button>
+
           {loading ? (
             <div className="rounded-xl border border-gray-200 bg-white px-5 py-16 text-center shadow-sm dark:border-gray-800 dark:bg-gray-900">
               <p className="font-semibold text-gray-700 dark:text-gray-200">
@@ -380,7 +673,6 @@ export default function GuidanceArchive() {
             </div>
           ) : schoolYears.length === 0 ? (
             <div className="rounded-xl border border-gray-200 bg-white px-5 py-16 text-center shadow-sm dark:border-gray-800 dark:bg-gray-900">
-
               <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-xl bg-gray-100 text-3xl dark:bg-gray-800">
                 📁
               </div>
@@ -392,93 +684,79 @@ export default function GuidanceArchive() {
               <p className="mt-1 text-sm text-gray-400 dark:text-gray-500">
                 Archived student records will appear here.
               </p>
-
             </div>
           ) : (
             <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-              {schoolYears.map(
-                (schoolYear) => {
-                  const stats =
-                    getYearStats(
-                      schoolYear,
-                    );
+              {schoolYears.map((schoolYear) => {
+                const stats = getYearStats(schoolYear);
 
-                  return (
-                    <button
-                      key={schoolYear}
-                      type="button"
-                      onClick={() =>
-                        openSchoolYear(
-                          schoolYear,
-                        )
-                      }
-                      className="group text-left"
-                    >
-                      <div className="rounded-xl border border-gray-200 bg-white p-5 shadow-sm transition hover:border-gray-300 hover:shadow-md dark:border-gray-800 dark:bg-gray-900 dark:hover:border-gray-700">
-
-                        <div className="flex items-start justify-between">
-                          <div className="flex h-11 w-11 items-center justify-center rounded-lg bg-gray-100 text-2xl dark:bg-gray-800">
-                            📁
-                          </div>
-
-                          <span className="text-gray-400 transition group-hover:translate-x-1 dark:text-gray-500">
-                            →
-                          </span>
+                return (
+                  <button
+                    key={schoolYear}
+                    type="button"
+                    onClick={() => openSchoolYear(schoolYear)}
+                    className="group text-left"
+                  >
+                    <div className="rounded-xl border border-gray-200 bg-white p-5 shadow-sm transition hover:border-gray-300 hover:shadow-md dark:border-gray-800 dark:bg-gray-900 dark:hover:border-gray-700">
+                      <div className="flex items-start justify-between">
+                        <div className="flex h-11 w-11 items-center justify-center rounded-lg bg-gray-100 text-2xl dark:bg-gray-800">
+                          📁
                         </div>
 
-                        <div className="mt-5">
-                          <p className="text-xs font-medium uppercase tracking-wider text-gray-400 dark:text-gray-500">
-                            School Year
+                        <span className="text-gray-400 transition group-hover:translate-x-1 dark:text-gray-500">
+                          →
+                        </span>
+                      </div>
+
+                      <div className="mt-5">
+                        <p className="text-xs font-medium uppercase tracking-wider text-gray-400 dark:text-gray-500">
+                          School Year
+                        </p>
+
+                        <h2 className="mt-1 text-xl font-semibold text-gray-900 dark:text-white">
+                          {schoolYear}
+                        </h2>
+                      </div>
+
+                      <div className="viola-stat-grid mt-5 grid grid-cols-2 gap-3">
+                        <div className="rounded-lg bg-gray-50 p-3 dark:bg-gray-800/60">
+                          <p className="text-xs text-gray-500 dark:text-gray-400">
+                            Students
                           </p>
 
-                          <h2 className="mt-1 text-xl font-semibold text-gray-900 dark:text-white">
-                            {schoolYear}
-                          </h2>
+                          <p className="mt-1 text-lg font-semibold text-gray-900 dark:text-white">
+                            {stats.students}
+                          </p>
                         </div>
 
-                        <div className="mt-5 grid grid-cols-3 gap-3">
+                        <div className="rounded-lg bg-gray-50 p-3 dark:bg-gray-800/60">
+                          <p className="text-xs text-gray-500 dark:text-gray-400">
+                            Violations
+                          </p>
 
-                          <div className="rounded-lg bg-gray-50 p-3 dark:bg-gray-800/60">
-                            <p className="text-xs text-gray-500 dark:text-gray-400">
-                              Students
-                            </p>
-
-                            <p className="mt-1 text-lg font-semibold text-gray-900 dark:text-white">
-                              {stats.students}
-                            </p>
-                          </div>
-
-                          <div className="rounded-lg bg-gray-50 p-3 dark:bg-gray-800/60">
-                            <p className="text-xs text-gray-500 dark:text-gray-400">
-                              Violations
-                            </p>
-
-                            <p className="mt-1 text-lg font-semibold text-gray-900 dark:text-white">
-                              {stats.violations}
-                            </p>
-                          </div>
-
-                          <div className="rounded-lg bg-gray-50 p-3 dark:bg-gray-800/60">
-                            <p className="text-xs text-gray-500 dark:text-gray-400">
-                              Interventions
-                            </p>
-
-                            <p className="mt-1 text-lg font-semibold text-gray-900 dark:text-white">
-                              {stats.interventions}
-                            </p>
-                          </div>
-
+                          <p className="mt-1 text-lg font-semibold text-gray-900 dark:text-white">
+                            {stats.violations}
+                          </p>
                         </div>
 
-                        <div className="mt-5 border-t border-gray-100 pt-4 text-sm font-semibold text-gray-600 group-hover:text-gray-900 dark:border-gray-800 dark:text-gray-400 dark:group-hover:text-white">
-                          Open Archive →
-                        </div>
+                        <div className="rounded-lg bg-gray-50 p-3 dark:bg-gray-800/60">
+                          <p className="text-xs text-gray-500 dark:text-gray-400">
+                            Interventions
+                          </p>
 
+                          <p className="mt-1 text-lg font-semibold text-gray-900 dark:text-white">
+                            {stats.interventions}
+                          </p>
+                        </div>
                       </div>
-                    </button>
-                  );
-                },
-              )}
+
+                      <div className="mt-5 border-t border-gray-100 pt-4 text-sm font-semibold text-gray-600 group-hover:text-gray-900 dark:border-gray-800 dark:text-gray-400 dark:group-hover:text-white">
+                        Open Archive →
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
             </div>
           )}
         </>
@@ -488,9 +766,7 @@ export default function GuidanceArchive() {
           <div>
             <button
               type="button"
-              onClick={
-                backToSchoolYears
-              }
+              onClick={backToSchoolYears}
               className="mb-5 inline-flex items-center gap-2 text-sm font-medium text-gray-500 transition hover:text-gray-900 dark:text-gray-400 dark:hover:text-white"
             >
               ← Back to School Years
@@ -517,9 +793,7 @@ export default function GuidanceArchive() {
 
               <div className="text-sm text-gray-500 dark:text-gray-400">
                 {filteredStudents.length} student
-                {filteredStudents.length !== 1
-                  ? "s"
-                  : ""}
+                {filteredStudents.length !== 1 ? "s" : ""}
               </div>
             </div>
           </div>
@@ -534,11 +808,7 @@ export default function GuidanceArchive() {
                 stroke="currentColor"
                 strokeWidth="2"
               >
-                <circle
-                  cx="11"
-                  cy="11"
-                  r="8"
-                />
+                <circle cx="11" cy="11" r="8" />
 
                 <path d="m21 21-4.3-4.3" />
               </svg>
@@ -546,11 +816,7 @@ export default function GuidanceArchive() {
               <input
                 type="text"
                 value={search}
-                onChange={(event) =>
-                  setSearch(
-                    event.target.value,
-                  )
-                }
+                onChange={(event) => setSearch(event.target.value)}
                 placeholder="Search student..."
                 className="w-full rounded-lg border border-gray-300 bg-white py-2.5 pl-10 pr-4 text-sm text-gray-900 outline-none transition placeholder:text-gray-400 focus:border-red-600 focus:ring-2 focus:ring-red-100 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-100 dark:placeholder:text-gray-500 dark:focus:border-red-500 dark:focus:ring-red-950/40"
               />
@@ -567,24 +833,15 @@ export default function GuidanceArchive() {
 
           {/* STUDENT ARCHIVE TABLE */}
           <div className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm dark:border-gray-800 dark:bg-gray-900">
-
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[900px] text-left text-sm">
-
+            <div className="hidden overflow-x-auto sm:block">
+              <table className="w-full min-w-225 text-left text-sm">
                 <thead className="bg-gray-50 text-xs uppercase tracking-wider text-gray-500 dark:bg-gray-800/50 dark:text-gray-400">
                   <tr>
+                    <th className="px-6 py-4 font-semibold">Student</th>
 
-                    <th className="px-6 py-4 font-semibold">
-                      Student
-                    </th>
+                    <th className="px-6 py-4 font-semibold">Student ID</th>
 
-                    <th className="px-6 py-4 font-semibold">
-                      Student ID
-                    </th>
-
-                    <th className="px-6 py-4 font-semibold">
-                      Grade / Section
-                    </th>
+                    <th className="px-6 py-4 font-semibold">Grade / Section</th>
 
                     <th className="px-6 py-4 text-center font-semibold">
                       Violations
@@ -597,18 +854,13 @@ export default function GuidanceArchive() {
                     <th className="px-6 py-4 text-right font-semibold">
                       Action
                     </th>
-
                   </tr>
                 </thead>
 
                 <tbody className="divide-y divide-gray-100 dark:divide-gray-800">
-
                   {loading ? (
                     <tr>
-                      <td
-                        colSpan={6}
-                        className="px-6 py-14 text-center"
-                      >
+                      <td colSpan={6} className="px-6 py-14 text-center">
                         <p className="font-semibold text-gray-700 dark:text-gray-200">
                           Loading archive...
                         </p>
@@ -618,113 +870,83 @@ export default function GuidanceArchive() {
                         </p>
                       </td>
                     </tr>
-                  ) : filteredStudents.length >
-                    0 ? (
-                    filteredStudents.map(
-                      (student) => {
-                        const initials =
-                          student.studentName
-                            .split(" ")
-                            .filter(Boolean)
-                            .map(
-                              (name) =>
-                                name[0],
-                            )
-                            .slice(0, 2)
-                            .join("")
-                            .toUpperCase() ||
-                          "ST";
+                  ) : filteredStudents.length > 0 ? (
+                    archiveStudentPagination.pageItems.map((student) => {
+                      const initials =
+                        student.studentName
+                          .split(" ")
+                          .filter(Boolean)
+                          .map((name) => name[0])
+                          .slice(0, 2)
+                          .join("")
+                          .toUpperCase() || "ST";
 
-                        return (
-                          <tr
-                            key={
-                              student.id
-                            }
-                            className="transition hover:bg-gray-50 dark:hover:bg-gray-800/50"
-                          >
-                            <td className="px-6 py-4">
-                              <div className="flex items-center gap-3">
-
-                                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gray-800 text-xs font-bold text-white dark:bg-gray-700">
-                                  {initials}
-                                </div>
-
-                                <div>
-                                  <p className="font-semibold text-gray-900 dark:text-white">
-                                    {
-                                      student.studentName
-                                    }
-                                  </p>
-
-                                  <p className="mt-0.5 text-xs text-gray-400 dark:text-gray-500">
-                                    {
-                                      student.schoolYear
-                                    }
-                                  </p>
-                                </div>
-
+                      return (
+                        <tr
+                          key={student.id}
+                          className="transition hover:bg-gray-50 dark:hover:bg-gray-800/50"
+                        >
+                          <td className="px-6 py-4">
+                            <div className="flex items-center gap-3">
+                              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gray-800 text-xs font-bold text-white dark:bg-gray-700">
+                                {initials}
                               </div>
-                            </td>
 
-                            <td className="px-6 py-4 text-gray-600 dark:text-gray-300">
-                              {
-                                student.studentId
+                              <div>
+                                <p className="font-semibold text-gray-900 dark:text-white">
+                                  {student.studentName}
+                                </p>
+
+                                <p className="mt-0.5 text-xs text-gray-400 dark:text-gray-500">
+                                  {student.schoolYear}
+                                </p>
+                              </div>
+                            </div>
+                          </td>
+
+                          <td className="px-6 py-4 text-gray-600 dark:text-gray-300">
+                            {student.studentId}
+                          </td>
+
+                          <td className="px-6 py-4">
+                            <p className="font-medium text-gray-800 dark:text-gray-200">
+                              {student.gradeLevel}
+                            </p>
+
+                            <p className="mt-0.5 text-xs text-gray-400 dark:text-gray-500">
+                              {student.section}
+                            </p>
+                          </td>
+
+                          <td className="px-6 py-4 text-center">
+                            <span className="inline-flex min-w-8 justify-center rounded-full bg-red-50 px-3 py-1 text-xs font-semibold text-red-700 dark:bg-red-950/40 dark:text-red-400">
+                              {student.violationCount}
+                            </span>
+                          </td>
+
+                          <td className="px-6 py-4 text-center">
+                            <span className="inline-flex min-w-8 justify-center rounded-full bg-gray-100 px-3 py-1 text-xs font-semibold text-gray-700 dark:bg-gray-800 dark:text-gray-300">
+                              {student.interventionCount}
+                            </span>
+                          </td>
+
+                          <td className="px-6 py-4 text-right">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                viewHistory(student.id)
                               }
-                            </td>
-
-                            <td className="px-6 py-4">
-                              <p className="font-medium text-gray-800 dark:text-gray-200">
-                                {
-                                  student.gradeLevel
-                                }
-                              </p>
-
-                              <p className="mt-0.5 text-xs text-gray-400 dark:text-gray-500">
-                                {
-                                  student.section
-                                }
-                              </p>
-                            </td>
-
-                            <td className="px-6 py-4 text-center">
-                              <span className="inline-flex min-w-8 justify-center rounded-full bg-red-50 px-3 py-1 text-xs font-semibold text-red-700 dark:bg-red-950/40 dark:text-red-400">
-                                {
-                                  student.violationCount
-                                }
-                              </span>
-                            </td>
-
-                            <td className="px-6 py-4 text-center">
-                              <span className="inline-flex min-w-8 justify-center rounded-full bg-gray-100 px-3 py-1 text-xs font-semibold text-gray-700 dark:bg-gray-800 dark:text-gray-300">
-                                {
-                                  student.interventionCount
-                                }
-                              </span>
-                            </td>
-
-                            <td className="px-6 py-4 text-right">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  viewHistory(
-                                    student.id,
-                                  )
-                                }
-                                className="rounded-lg bg-red-700 px-4 py-2 text-xs font-semibold text-white transition hover:bg-red-800"
-                              >
-                                View History
-                              </button>
-                            </td>
-                          </tr>
-                        );
-                      },
-                    )
+                              className="rounded-lg bg-red-700 px-4 py-2 text-xs font-semibold text-white transition hover:bg-red-800"
+                            >
+                              View History
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })
                   ) : (
                     <tr>
-                      <td
-                        colSpan={6}
-                        className="px-6 py-14 text-center"
-                      >
+                      <td colSpan={6} className="px-6 py-14 text-center">
                         <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-gray-100 text-gray-400 dark:bg-gray-800">
                           ✓
                         </div>
@@ -734,43 +956,126 @@ export default function GuidanceArchive() {
                         </p>
 
                         <p className="mt-1 text-xs text-gray-400 dark:text-gray-500">
-                          No archived student records are available for this school year.
+                          No archived student records are available for this
+                          school year.
                         </p>
                       </td>
                     </tr>
                   )}
-
                 </tbody>
               </table>
             </div>
 
-            <div className="border-t border-gray-200 bg-gray-50 px-6 py-4 dark:border-gray-800 dark:bg-gray-800/50">
-              <p className="text-xs text-gray-500 dark:text-gray-400">
-                Showing{" "}
-                <span className="font-semibold text-gray-700 dark:text-gray-200">
-                  {filteredStudents.length}
-                </span>{" "}
-                archived student
-                {filteredStudents.length !==
-                1
-                  ? "s"
-                  : ""}
-              </p>
+            <div className="divide-y divide-gray-100 sm:hidden dark:divide-gray-800">
+              {loading ? (
+                <p className="px-4 py-10 text-center text-sm text-gray-500 dark:text-gray-400">
+                  Loading archive...
+                </p>
+              ) : filteredStudents.length === 0 ? (
+                <div className="px-4 py-10 text-center">
+                  <p className="font-semibold text-gray-700 dark:text-gray-200">
+                    No archived students found
+                  </p>
+                  <p className="mt-1 text-xs text-gray-400 dark:text-gray-500">
+                    No archived student records are available for this school year.
+                  </p>
+                </div>
+              ) : (
+                archiveStudentPagination.pageItems.map((student) => {
+                  const initials =
+                    student.studentName
+                      .split(" ")
+                      .filter(Boolean)
+                      .map((name) => name[0])
+                      .slice(0, 2)
+                      .join("")
+                      .toUpperCase() || "ST";
+
+                  return (
+                    <article key={student.id} className="space-y-3 p-4">
+                      <div className="flex items-start gap-3">
+                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-gray-800 text-xs font-bold text-white dark:bg-gray-700">
+                          {initials}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <p className="break-words font-semibold text-gray-900 dark:text-white">
+                            {student.studentName}
+                          </p>
+                          <p className="mt-0.5 text-xs text-gray-500 dark:text-gray-400">
+                            {student.schoolYear}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-3 text-xs">
+                        <div className="min-w-0">
+                          <p className="text-gray-400 dark:text-gray-500">
+                            Student ID
+                          </p>
+                          <p className="mt-1 break-words font-medium text-gray-700 dark:text-gray-300">
+                            {student.studentId}
+                          </p>
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-gray-400 dark:text-gray-500">
+                            Grade / Section
+                          </p>
+                          <p className="mt-1 break-words font-medium text-gray-700 dark:text-gray-300">
+                            {student.gradeLevel} / {student.section}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-3">
+                        <div className="rounded-lg bg-red-50 px-3 py-2 dark:bg-red-950/30">
+                          <p className="text-[10px] uppercase tracking-wide text-gray-500 dark:text-gray-400">
+                            Violations
+                          </p>
+                          <p className="mt-1 font-bold text-red-700 dark:text-red-400">
+                            {student.violationCount}
+                          </p>
+                        </div>
+                        <div className="rounded-lg bg-gray-50 px-3 py-2 dark:bg-gray-800">
+                          <p className="text-[10px] uppercase tracking-wide text-gray-500 dark:text-gray-400">
+                            Interventions
+                          </p>
+                          <p className="mt-1 font-bold text-gray-700 dark:text-gray-200">
+                            {student.interventionCount}
+                          </p>
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => viewHistory(student.id)}
+                        className="viola-mobile-action"
+                      >
+                        View History
+                      </button>
+                    </article>
+                  );
+                })
+              )}
             </div>
 
+            <Pagination {...archiveStudentPagination.pagination} />
           </div>
         </>
       )}
 
       {/* HISTORY MODAL */}
       {historyData && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
-
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) {
+              closeHistory();
+            }
+          }}
+        >
           <div className="max-h-[90vh] w-full max-w-6xl overflow-hidden rounded-2xl bg-white shadow-2xl dark:bg-gray-900">
-
             {/* MODAL HEADER */}
             <div className="flex items-start justify-between border-b border-gray-200 px-6 py-5 dark:border-gray-800">
-
               <div>
                 <p className="text-xs font-semibold uppercase tracking-wider text-red-700 dark:text-red-400">
                   Archived Record
@@ -781,24 +1086,13 @@ export default function GuidanceArchive() {
                 </h2>
 
                 <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">
-                  {
-                    historyData.student.studentId
-                  }{" "}
-                  ·{" "}
-                  {
-                    historyData.student.gradeLevel
-                  }{" "}
-                  -{" "}
-                  {
-                    historyData.student.section
-                  }
+                  {historyData.student.studentId} ·{" "}
+                  {historyData.student.gradeLevel} -{" "}
+                  {historyData.student.section}
                 </p>
 
                 <p className="mt-1 text-xs text-gray-400 dark:text-gray-500">
-                  School Year{" "}
-                  {
-                    historyData.schoolYear
-                  }
+                  School Year {historyData.schoolYear}
                 </p>
               </div>
 
@@ -809,12 +1103,10 @@ export default function GuidanceArchive() {
               >
                 ✕
               </button>
-
             </div>
 
             {/* MODAL BODY */}
             <div className="max-h-[calc(90vh-90px)] overflow-y-auto p-6">
-
               {historyLoading ? (
                 <div className="py-16 text-center">
                   <p className="font-semibold text-gray-700 dark:text-gray-200">
@@ -828,17 +1120,14 @@ export default function GuidanceArchive() {
               ) : (
                 <>
                   {/* SUMMARY */}
-                  <div className="mb-8 grid grid-cols-1 gap-4 md:grid-cols-3">
-
+                  <div className="viola-stat-grid mb-8 grid grid-cols-2 gap-3 md:grid-cols-3 md:gap-4">
                     <div className="rounded-xl border border-gray-200 bg-white p-5 dark:border-gray-800 dark:bg-gray-900">
                       <p className="text-sm font-medium text-gray-500 dark:text-gray-400">
                         Violation Records
                       </p>
 
                       <p className="mt-2 text-3xl font-bold text-gray-900 dark:text-white">
-                        {
-                          historyData.violationCount
-                        }
+                        {historyData.violationCount}
                       </p>
                     </div>
 
@@ -848,9 +1137,7 @@ export default function GuidanceArchive() {
                       </p>
 
                       <p className="mt-2 text-3xl font-bold text-gray-900 dark:text-white">
-                        {
-                          historyData.interventionCount
-                        }
+                        {historyData.interventionCount}
                       </p>
                     </div>
 
@@ -860,17 +1147,13 @@ export default function GuidanceArchive() {
                       </p>
 
                       <p className="mt-3 text-sm font-semibold capitalize text-gray-700 dark:text-gray-200">
-                        {
-                          historyData.student.status
-                        }
+                        {historyData.student.status}
                       </p>
                     </div>
-
                   </div>
 
                   {/* VIOLATION HISTORY */}
                   <div className="mb-8 rounded-xl border border-gray-200 bg-white dark:border-gray-800 dark:bg-gray-900">
-
                     <div className="border-b border-gray-200 px-5 py-4 dark:border-gray-800">
                       <p className="text-xs font-semibold uppercase tracking-wider text-gray-400">
                         Violation History
@@ -878,21 +1161,15 @@ export default function GuidanceArchive() {
                     </div>
 
                     <div className="overflow-x-auto">
-
-                      {historyData.violations.length >
-                      0 ? (
-                        <table className="w-full min-w-[900px] text-left text-sm">
-
+                      {historyData.violations.length > 0 ? (
+                        <table className="w-full min-w-225 text-left text-sm">
                           <thead className="bg-gray-50 text-xs uppercase tracking-wider text-gray-500 dark:bg-gray-800/50 dark:text-gray-400">
                             <tr>
-
                               <th className="px-5 py-3 font-semibold">
                                 Violation
                               </th>
 
-                              <th className="px-5 py-3 font-semibold">
-                                Date
-                              </th>
+                              <th className="px-5 py-3 font-semibold">Date</th>
 
                               <th className="px-5 py-3 font-semibold">
                                 Location
@@ -905,79 +1182,54 @@ export default function GuidanceArchive() {
                               <th className="px-5 py-3 font-semibold">
                                 Status
                               </th>
-
                             </tr>
                           </thead>
 
                           <tbody className="divide-y divide-gray-100 dark:divide-gray-800">
+                            {archiveViolationsPagination.pageItems.map((violation) => (
+                              <tr
+                                key={violation.id}
+                                className="hover:bg-gray-50 dark:hover:bg-gray-800/50"
+                              >
+                                <td className="px-5 py-4">
+                                  <p className="font-medium text-gray-800 dark:text-gray-200">
+                                    {violation.violationType}
+                                  </p>
 
-                            {historyData.violations.map(
-                              (violation) => (
-                                <tr
-                                  key={
-                                    violation.id
-                                  }
-                                  className="hover:bg-gray-50 dark:hover:bg-gray-800/50"
-                                >
-
-                                  <td className="px-5 py-4">
-                                    <p className="font-medium text-gray-800 dark:text-gray-200">
-                                      {
-                                        violation.violationType
-                                      }
+                                  {violation.category && (
+                                    <p className="mt-1 text-xs text-gray-400 dark:text-gray-500">
+                                      {violation.category}
                                     </p>
+                                  )}
+                                </td>
 
-                                    {violation.category && (
-                                      <p className="mt-1 text-xs text-gray-400 dark:text-gray-500">
-                                        {
-                                          violation.category
-                                        }
-                                      </p>
-                                    )}
-                                  </td>
+                                <td className="px-5 py-4 text-gray-600 dark:text-gray-300">
+                                  {violation.incidentAt || "Not available"}
+                                </td>
 
-                                  <td className="px-5 py-4 text-gray-600 dark:text-gray-300">
-                                    {
-                                      violation.incidentAt ||
-                                      "Not available"
-                                    }
-                                  </td>
+                                <td className="px-5 py-4 text-gray-600 dark:text-gray-300">
+                                  {violation.location || "Not specified"}
+                                </td>
 
-                                  <td className="px-5 py-4 text-gray-600 dark:text-gray-300">
-                                    {
-                                      violation.location ||
-                                      "Not specified"
-                                    }
-                                  </td>
+                                <td className="px-5 py-4">
+                                  <p className="font-medium text-gray-800 dark:text-gray-200">
+                                    {violation.reportedBy || "Unknown"}
+                                  </p>
+                                </td>
 
-                                  <td className="px-5 py-4">
-                                    <p className="font-medium text-gray-800 dark:text-gray-200">
-                                      {
-                                        violation.reportedBy ||
-                                        "Unknown"
-                                      }
-                                    </p>
-                                  </td>
-
-                                  <td className="px-5 py-4">
-                                    {violation.status && (
-                                      <span
-                                        className={`inline-flex rounded-full px-3 py-1 text-xs font-semibold ${getStatusClass(
-                                          violation.status,
-                                        )}`}
-                                      >
-                                        {violation.status.replace(
-                                          /_/g,
-                                          " ",
-                                        )}
-                                      </span>
-                                    )}
-                                  </td>
-
-                                </tr>
-                              ),
-                            )}
-
+                                <td className="px-5 py-4">
+                                  {violation.status && (
+                                    <span
+                                      className={`inline-flex rounded-full px-3 py-1 text-xs font-semibold ${getStatusClass(
+                                        violation.status,
+                                      )}`}
+                                    >
+                                      {violation.status.replace(/_/g, " ")}
+                                    </span>
+                                  )}
+                                </td>
+                              </tr>
+                            ))}
                           </tbody>
                         </table>
                       ) : (
@@ -991,13 +1243,12 @@ export default function GuidanceArchive() {
                           </p>
                         </div>
                       )}
-
                     </div>
+                    <Pagination {...archiveViolationsPagination.pagination} />
                   </div>
 
                   {/* INTERVENTION HISTORY */}
                   <div className="rounded-xl border border-gray-200 bg-white dark:border-gray-800 dark:bg-gray-900">
-
                     <div className="border-b border-gray-200 px-5 py-4 dark:border-gray-800">
                       <p className="text-xs font-semibold uppercase tracking-wider text-gray-400">
                         Intervention History
@@ -1005,14 +1256,10 @@ export default function GuidanceArchive() {
                     </div>
 
                     <div className="overflow-x-auto">
-
-                      {historyData.interventions.length >
-                      0 ? (
-                        <table className="w-full min-w-[950px] text-left text-sm">
-
+                      {historyData.interventions.length > 0 ? (
+                        <table className="w-full min-w-237.5 text-left text-sm">
                           <thead className="bg-gray-50 text-xs uppercase tracking-wider text-gray-500 dark:bg-gray-800/50 dark:text-gray-400">
                             <tr>
-
                               <th className="px-5 py-3 font-semibold">
                                 Violation
                               </th>
@@ -1032,78 +1279,55 @@ export default function GuidanceArchive() {
                               <th className="px-5 py-3 font-semibold">
                                 Status
                               </th>
-
                             </tr>
                           </thead>
 
                           <tbody className="divide-y divide-gray-100 dark:divide-gray-800">
+                            {archiveInterventionsPagination.pageItems.map((intervention) => (
+                              <tr
+                                key={intervention.id}
+                                className="hover:bg-gray-50 dark:hover:bg-gray-800/50"
+                              >
+                                <td className="px-5 py-4">
+                                  <p className="font-medium text-gray-800 dark:text-gray-200">
+                                    {intervention.violationType}
+                                  </p>
+                                </td>
 
-                            {historyData.interventions.map(
-                              (intervention) => (
-                                <tr
-                                  key={
-                                    intervention.id
-                                  }
-                                  className="hover:bg-gray-50 dark:hover:bg-gray-800/50"
-                                >
+                                <td className="px-5 py-4">
+                                  <p className="font-medium text-gray-800 dark:text-gray-200">
+                                    {intervention.interventionType ||
+                                      "Intervention"}
+                                  </p>
 
-                                  <td className="px-5 py-4">
-                                    <p className="font-medium text-gray-800 dark:text-gray-200">
-                                      {
-                                        intervention.violationType
-                                      }
+                                  {intervention.reason && (
+                                    <p className="mt-1 max-w-xs text-xs text-gray-400 dark:text-gray-500">
+                                      {intervention.reason}
                                     </p>
-                                  </td>
+                                  )}
+                                </td>
 
-                                  <td className="px-5 py-4">
-                                    <p className="font-medium text-gray-800 dark:text-gray-200">
-                                      {
-                                        intervention.interventionType ||
-                                        "Intervention"
-                                      }
-                                    </p>
+                                <td className="px-5 py-4 text-gray-600 dark:text-gray-300">
+                                  {intervention.startDate || "Not specified"}
+                                </td>
 
-                                    {intervention.reason && (
-                                      <p className="mt-1 max-w-xs text-xs text-gray-400 dark:text-gray-500">
-                                        {
-                                          intervention.reason
-                                        }
-                                      </p>
-                                    )}
-                                  </td>
+                                <td className="px-5 py-4 text-gray-600 dark:text-gray-300">
+                                  {intervention.followUpDate || "Not specified"}
+                                </td>
 
-                                  <td className="px-5 py-4 text-gray-600 dark:text-gray-300">
-                                    {
-                                      intervention.startDate ||
-                                      "Not specified"
-                                    }
-                                  </td>
-
-                                  <td className="px-5 py-4 text-gray-600 dark:text-gray-300">
-                                    {
-                                      intervention.followUpDate ||
-                                      "Not specified"
-                                    }
-                                  </td>
-
-                                  <td className="px-5 py-4">
-                                    {intervention.status && (
-                                      <span
-                                        className={`inline-flex rounded-full px-3 py-1 text-xs font-semibold ${getStatusClass(
-                                          intervention.status,
-                                        )}`}
-                                      >
-                                        {
-                                          intervention.status
-                                        }
-                                      </span>
-                                    )}
-                                  </td>
-
-                                </tr>
-                              ),
-                            )}
-
+                                <td className="px-5 py-4">
+                                  {intervention.status && (
+                                    <span
+                                      className={`inline-flex rounded-full px-3 py-1 text-xs font-semibold ${getStatusClass(
+                                        intervention.status,
+                                      )}`}
+                                    >
+                                      {intervention.status}
+                                    </span>
+                                  )}
+                                </td>
+                              </tr>
+                            ))}
                           </tbody>
                         </table>
                       ) : (
@@ -1117,12 +1341,11 @@ export default function GuidanceArchive() {
                           </p>
                         </div>
                       )}
-
                     </div>
+                    <Pagination {...archiveInterventionsPagination.pagination} />
                   </div>
                 </>
               )}
-
             </div>
           </div>
         </div>

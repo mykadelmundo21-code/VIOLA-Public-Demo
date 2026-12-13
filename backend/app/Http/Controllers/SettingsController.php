@@ -2,34 +2,31 @@
 
 namespace App\Http\Controllers;
 
+use App\Services\IdHasher;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\Rule;
 
 class SettingsController extends Controller
 {
     private function userData($user): array
     {
         return [
-            'id' => $user->id,
+            'id' => IdHasher::encode($user->id),
             'name' => $user->name,
             'email' => $user->email,
             'contact' => $user->phone,
             'role' => $user->role,
 
-            'photo' => $user->profile_photo
-                ? Storage::url($user->profile_photo)
-                : null,
+            'photo' => $user->getProfilePhotoUrl(),
 
             'dark_mode' => (bool) $user->dark_mode,
 
-            'notifications_enabled' =>
-                (bool) $user->notifications_enabled,
+            'notifications_enabled' => (bool) $user->notifications_enabled,
 
-            'case_updates' =>
-                (bool) $user->case_updates,
+            'case_updates' => (bool) $user->case_updates,
 
-            'system_notifications' =>
-                (bool) $user->system_notifications,
+            'system_notifications' => (bool) $user->system_notifications,
         ];
     }
 
@@ -46,24 +43,45 @@ class SettingsController extends Controller
     {
         $user = $request->user();
 
+        $name = $request->input('name');
+
+        if (is_string($name)) {
+            $request->merge([
+                'name' => trim($name),
+            ]);
+        }
+
+        $contact = $request->input('contact');
+
+        if (is_string($contact)) {
+            $request->merge([
+                'contact' => trim($contact),
+            ]);
+        }
+
         $validated = $request->validate([
             'name' => [
                 'required',
                 'string',
-                'max:255',
+                'max:40',
+                'regex:/^(?=.*\p{L})[\p{L}\p{M} .’\'-]+$/u',
             ],
 
             'email' => [
                 'required',
                 'email',
                 'max:255',
-                'unique:users,email,' . $user->id,
+                'unique:users,email,'.$user->id,
             ],
 
             'contact' => [
+                Rule::requiredIf(
+                    is_string($user->phone) &&
+                    trim($user->phone) !== ''
+                ),
                 'nullable',
                 'string',
-                'max:20',
+                'regex:/^[0-9]{11}$/',
             ],
         ]);
 
@@ -92,22 +110,20 @@ class SettingsController extends Controller
 
         $user = $request->user();
 
-        if (
-            $user->profile_photo &&
-            Storage::disk('public')->exists(
-                $user->profile_photo
-            )
-        ) {
-            Storage::disk('public')->delete(
-                $user->profile_photo
-            );
+        if ($user->profile_photo) {
+            if (Storage::disk('local')->exists($user->profile_photo)) {
+                Storage::disk('local')->delete($user->profile_photo);
+            }
+            if (Storage::disk('public')->exists($user->profile_photo)) {
+                Storage::disk('public')->delete($user->profile_photo);
+            }
         }
 
         $path = $request
             ->file('photo')
             ->store(
                 'profile-photos',
-                'public'
+                'local'
             );
 
         $user->profile_photo = $path;
@@ -115,8 +131,7 @@ class SettingsController extends Controller
         $user->save();
 
         return response()->json([
-            'message' =>
-                'Profile picture updated successfully.',
+            'message' => 'Profile picture updated successfully.',
             'user' => $this->userData($user),
         ]);
     }
@@ -162,8 +177,7 @@ class SettingsController extends Controller
         $user->save();
 
         return response()->json([
-            'message' =>
-                'Preferences updated successfully.',
+            'message' => 'Preferences updated successfully.',
             'user' => $this->userData($user),
         ]);
     }

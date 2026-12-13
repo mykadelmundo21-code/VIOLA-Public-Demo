@@ -4,10 +4,11 @@ namespace App\Http\Controllers;
 
 use App\Models\Intervention;
 use App\Models\Student;
+use App\Models\StudentEnrollment;
 use App\Models\Violation;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 
 class GuidanceArchiveController extends Controller
 {
@@ -15,13 +16,17 @@ class GuidanceArchiveController extends Controller
     {
         $user = $request->user();
 
-        if (!$user || $user->role !== 'guidance') {
+        if (! $user || ! $user->hasPermission('guidance.archive')) {
             return response()->json([
-                'message' => 'Unauthorized.'
+                'message' => 'Unauthorized.',
             ], 403);
         }
 
-        $schoolYears = Student::query()
+        if ($request->query('view') === 'closed-cases') {
+            return $this->closedCases();
+        }
+
+        $schoolYears = StudentEnrollment::query()
             ->whereNotNull('school_year')
             ->where('school_year', '!=', '')
             ->distinct()
@@ -31,74 +36,88 @@ class GuidanceArchiveController extends Controller
 
         $selectedSchoolYear = $request->query('school_year');
 
-        if (!$selectedSchoolYear) {
+        if (! $selectedSchoolYear) {
             $selectedSchoolYear = $schoolYears->first();
         }
 
-        if (!$selectedSchoolYear) {
+        if (! $selectedSchoolYear) {
             return response()->json([
                 'data' => [],
                 'schoolYears' => [],
+                'schoolYearStats' => (object) [],
                 'selectedSchoolYear' => null,
             ]);
         }
 
-        [$startDate, $endDate] = $this->schoolYearDates(
-            $selectedSchoolYear
-        );
+        $this->validateSchoolYear($selectedSchoolYear);
 
-        $students = Student::query()
+        $enrollmentCounts = StudentEnrollment::query()
+            ->whereIn('school_year', $schoolYears)
+            ->select('school_year', DB::raw('count(*) as total'))
+            ->groupBy('school_year')
+            ->pluck('total', 'school_year');
+
+        $violationCounts = Violation::query()
+            ->join('student_enrollments', 'violations.enrollment_id', '=', 'student_enrollments.id')
+            ->whereIn('student_enrollments.school_year', $schoolYears)
+            ->select('student_enrollments.school_year', DB::raw('count(*) as total'))
+            ->groupBy('student_enrollments.school_year')
+            ->pluck('total', 'student_enrollments.school_year');
+
+        $interventionCounts = Intervention::query()
+            ->join('student_enrollments', 'interventions.enrollment_id', '=', 'student_enrollments.id')
+            ->whereIn('student_enrollments.school_year', $schoolYears)
+            ->select('student_enrollments.school_year', DB::raw('count(*) as total'))
+            ->groupBy('student_enrollments.school_year')
+            ->pluck('total', 'student_enrollments.school_year');
+
+        $schoolYearStats = [];
+        foreach ($schoolYears as $sy) {
+            $schoolYearStats[$sy] = [
+                'students' => (int) ($enrollmentCounts[$sy] ?? 0),
+                'violations' => (int) ($violationCounts[$sy] ?? 0),
+                'interventions' => (int) ($interventionCounts[$sy] ?? 0),
+            ];
+        }
+
+        $enrollments = StudentEnrollment::with('student')
             ->where('school_year', $selectedSchoolYear)
-            ->orderBy('last_name')
-            ->orderBy('first_name')
-            ->get([
-                'id',
-                'student_id',
-                'first_name',
-                'middle_name',
-                'last_name',
-                'grade_level',
-                'section',
-                'school_year',
-                'status',
+            ->get()
+            ->sortBy([
+                ['student.last_name', 'asc'],
+                ['student.first_name', 'asc'],
             ]);
 
-        $data = $students->map(function (Student $student) use (
-            $startDate,
-            $endDate
+        $data = $enrollments->map(function (
+            StudentEnrollment $enrollment
         ) {
+            $student = $enrollment->student;
+
             $violationCount = Violation::query()
-                ->where('student_id', $student->id)
-                ->whereBetween('incident_at', [
-                    $startDate,
-                    $endDate,
-                ])
+                ->where('enrollment_id', $enrollment->id)
                 ->count();
 
             $interventionCount = Intervention::query()
-                ->where('student_id', $student->id)
-                ->whereBetween('created_at', [
-                    $startDate,
-                    $endDate,
-                ])
+                ->where('enrollment_id', $enrollment->id)
                 ->count();
 
             $studentName = trim(
-                $student->first_name . ' ' .
-                ($student->middle_name
-                    ? $student->middle_name . ' '
-                    : '') .
-                $student->last_name
+                ($student?->first_name ?? '').' '.
+                ($student?->middle_name
+                    ? $student->middle_name.' '
+                    : '').
+                ($student?->last_name ?? '')
             );
 
             return [
-                'id' => $student->id,
-                'studentId' => $student->student_id,
+                'id' => \App\Services\IdHasher::encode($student?->id),
+                'enrollmentId' => \App\Services\IdHasher::encode($enrollment->id),
+                'studentId' => $student?->student_id ?? 'N/A',
                 'studentName' => $studentName,
-                'gradeLevel' => $student->grade_level,
-                'section' => $student->section,
-                'schoolYear' => $student->school_year,
-                'status' => $student->status,
+                'gradeLevel' => $enrollment->grade_level,
+                'section' => $enrollment->section,
+                'schoolYear' => $enrollment->school_year,
+                'status' => $enrollment->status,
                 'violationCount' => $violationCount,
                 'interventionCount' => $interventionCount,
             ];
@@ -107,7 +126,58 @@ class GuidanceArchiveController extends Controller
         return response()->json([
             'data' => $data->values(),
             'schoolYears' => $schoolYears,
+            'schoolYearStats' => $schoolYearStats,
             'selectedSchoolYear' => $selectedSchoolYear,
+        ]);
+    }
+
+    private function closedCases(): JsonResponse
+    {
+        $cases = Violation::with([
+            'enrollment.student',
+            'student',
+            'violationType',
+            'interventions',
+        ])
+            ->where('status', 'closed')
+            ->orderByDesc('updated_at')
+            ->orderByDesc('id')
+            ->get()
+            ->map(function (Violation $violation) {
+                $enrollment = $violation->enrollment;
+                $student = $enrollment?->student ?? $violation->student;
+                $intervention = $violation->interventions->first();
+
+                return [
+                    'id' => \App\Services\IdHasher::encode($violation->id),
+                    'studentId' => \App\Services\IdHasher::encode($student?->id),
+                    'studentNumber' => $student?->student_id ?? 'N/A',
+                    'studentName' => trim(
+                        ($student?->first_name ?? '').' '.
+                        ($student?->middle_name
+                            ? $student->middle_name.' '
+                            : '').
+                        ($student?->last_name ?? '')
+                    ),
+                    'gradeLevel' => $enrollment?->grade_level
+                        ?? $student?->grade_level,
+                    'section' => $enrollment?->section
+                        ?? $student?->section,
+                    'schoolYear' => $enrollment?->school_year
+                        ?? $student?->school_year,
+                    'violationType' => $violation->violationType?->name
+                        ?? 'Unknown Violation',
+                    'incidentAt' => $violation->incident_at?->format('M d, Y'),
+                    'closedAt' => $violation->updated_at?->format('M d, Y'),
+                    'status' => $violation->status,
+                    'interventionType' => $intervention?->intervention_type,
+                    'interventionStatus' => $intervention?->status,
+                ];
+            })
+            ->values();
+
+        return response()->json([
+            'data' => $cases,
         ]);
     }
 
@@ -117,31 +187,32 @@ class GuidanceArchiveController extends Controller
     ): JsonResponse {
         $user = $request->user();
 
-        if (!$user || $user->role !== 'guidance') {
+        if (! $user || ! $user->hasPermission('guidance.archive')) {
             return response()->json([
-                'message' => 'Unauthorized.'
+                'message' => 'Unauthorized.',
             ], 403);
         }
 
         $schoolYear = $request->query('school_year');
 
-        if (!$schoolYear) {
+        if (! $schoolYear) {
             $schoolYear = $student->school_year;
         }
 
-        if ($student->school_year !== $schoolYear) {
+        $this->validateSchoolYear($schoolYear);
+
+        $enrollment = $student->enrollments()
+            ->where('school_year', $schoolYear)
+            ->with('teacher')
+            ->first();
+
+        if (! $enrollment) {
             return response()->json([
-                'message' =>
-                    'The student does not belong to the selected school year.'
+                'message' => 'The student does not belong to the selected school year.',
             ], 404);
         }
 
-        [$startDate, $endDate] = $this->schoolYearDates(
-            $schoolYear
-        );
-
         $student->load([
-            'teacher',
             'parents',
         ]);
 
@@ -150,11 +221,7 @@ class GuidanceArchiveController extends Controller
                 'violationType',
                 'reportedBy',
             ])
-            ->where('student_id', $student->id)
-            ->whereBetween('incident_at', [
-                $startDate,
-                $endDate,
-            ])
+            ->where('enrollment_id', $enrollment->id)
             ->orderByDesc('incident_at')
             ->orderByDesc('id')
             ->get();
@@ -164,44 +231,33 @@ class GuidanceArchiveController extends Controller
                 'violation.violationType',
                 'recordedBy',
             ])
-            ->where('student_id', $student->id)
-            ->whereBetween('created_at', [
-                $startDate,
-                $endDate,
-            ])
+            ->where('enrollment_id', $enrollment->id)
             ->orderByDesc('created_at')
             ->orderByDesc('id')
             ->get();
 
         $studentName = trim(
-            $student->first_name . ' ' .
+            $student->first_name.' '.
             ($student->middle_name
-                ? $student->middle_name . ' '
-                : '') .
+                ? $student->middle_name.' '
+                : '').
             $student->last_name
         );
 
         $violationData = $violations
             ->map(function ($violation) {
                 return [
-                    'id' => $violation->id,
-                    'violationType' =>
-                        $violation->violationType?->name
+                    'id' => \App\Services\IdHasher::encode($violation->id),
+                    'violationType' => $violation->violationType?->name
                         ?? 'Unknown Violation',
-                    'category' =>
-                        $violation->violationType?->category,
-                    'incidentAt' =>
-                        $violation->incident_at
-                            ?->format('M d, Y h:i A'),
-                    'location' =>
-                        $violation->location,
-                    'description' =>
-                        $violation->description,
-                    'reportedBy' =>
-                        $violation->reportedBy?->name
+                    'category' => $violation->violationType?->category,
+                    'incidentAt' => $violation->incident_at
+                        ?->format('M d, Y h:i A'),
+                    'location' => $violation->location,
+                    'description' => $violation->description,
+                    'reportedBy' => $violation->reportedBy?->name
                         ?? 'Unknown',
-                    'status' =>
-                        $violation->status,
+                    'status' => $violation->status,
                 ];
             })
             ->values();
@@ -209,56 +265,42 @@ class GuidanceArchiveController extends Controller
         $interventionData = $interventions
             ->map(function ($intervention) {
                 return [
-                    'id' =>
-                        $intervention->id,
+                    'id' => \App\Services\IdHasher::encode($intervention->id),
 
-                    'violationId' =>
-                        $intervention->violation_id,
+                    'violationId' => \App\Services\IdHasher::encode($intervention->violation_id),
 
-                    'violationType' =>
-                        $intervention->violation
-                            ?->violationType?->name
+                    'violationType' => $intervention->violation
+                        ?->violationType?->name
                         ?? 'Unknown Violation',
 
-                    'interventionType' =>
-                        $intervention->intervention_type,
+                    'interventionType' => $intervention->intervention_type,
 
-                    'reason' =>
-                        $intervention->reason,
+                    'reason' => $intervention->reason,
 
-                    'startDate' =>
-                        $intervention->start_date
-                            ?->format('M d, Y'),
+                    'startDate' => $intervention->start_date
+                        ?->format('M d, Y'),
 
-                    'followUpDate' =>
-                        $intervention->follow_up_date
-                            ?->format('M d, Y'),
+                    'followUpDate' => $intervention->follow_up_date
+                        ?->format('M d, Y'),
 
-                    'status' =>
-                        $intervention->status,
+                    'status' => $intervention->status,
 
-                    'parentContactRequired' =>
-                        (bool) $intervention
-                            ->parent_contact_required,
+                    'parentContactRequired' => (bool) $intervention
+                        ->parent_contact_required,
 
-                    'parentContactMethod' =>
-                        $intervention
-                            ->parent_contact_method,
+                    'parentContactMethod' => $intervention
+                        ->parent_contact_method,
 
-                    'parentContactStatus' =>
-                        $intervention
-                            ->parent_contact_status,
+                    'parentContactStatus' => $intervention
+                        ->parent_contact_status,
 
-                    'assignedTo' =>
-                        $intervention->recordedBy?->name
+                    'assignedTo' => $intervention->recordedBy?->name
                         ?? 'Guidance',
 
-                    'notes' =>
-                        $intervention->notes,
+                    'notes' => $intervention->notes,
 
-                    'createdAt' =>
-                        $intervention->created_at
-                            ?->format('M d, Y h:i A'),
+                    'createdAt' => $intervention->created_at
+                        ?->format('M d, Y h:i A'),
                 ];
             })
             ->values();
@@ -268,17 +310,13 @@ class GuidanceArchiveController extends Controller
             ->values()
             ->map(function ($parent) {
                 return [
-                    'id' =>
-                        $parent->id,
+                    'id' => \App\Services\IdHasher::encode($parent->id),
 
-                    'name' =>
-                        $parent->name,
+                    'name' => $parent->name,
 
-                    'email' =>
-                        $parent->email,
+                    'email' => $parent->email,
 
-                    'phone' =>
-                        $parent->phone,
+                    'phone' => $parent->phone,
                 ];
             })
             ->values();
@@ -286,78 +324,59 @@ class GuidanceArchiveController extends Controller
         return response()->json([
             'data' => [
                 'student' => [
-                    'id' =>
-                        $student->id,
+                    'id' => \App\Services\IdHasher::encode($student->id),
 
-                    'studentId' =>
-                        $student->student_id,
+                    'studentId' => $student->student_id,
 
-                    'name' =>
-                        $studentName,
+                    'name' => $studentName,
 
-                    'firstName' =>
-                        $student->first_name,
+                    'firstName' => $student->first_name,
 
-                    'middleName' =>
-                        $student->middle_name,
+                    'middleName' => $student->middle_name,
 
-                    'lastName' =>
-                        $student->last_name,
+                    'lastName' => $student->last_name,
 
-                    'gradeLevel' =>
-                        $student->grade_level,
+                    'gradeLevel' => $enrollment->grade_level,
 
-                    'section' =>
-                        $student->section,
+                    'section' => $enrollment->section,
 
-                    'schoolYear' =>
-                        $student->school_year,
+                    'schoolYear' => $enrollment->school_year,
 
-                    'status' =>
-                        $student->status,
+                    'status' => $enrollment->status,
+
+                    'enrollmentId' => \App\Services\IdHasher::encode($enrollment->id),
                 ],
 
-                'teacher' => $student->teacher
+                'teacher' => $enrollment->teacher
                     ? [
-                        'id' =>
-                            $student->teacher->id,
+                        'id' => \App\Services\IdHasher::encode($enrollment->teacher->id),
 
-                        'name' =>
-                            $student->teacher->name,
+                        'name' => $enrollment->teacher->name,
 
-                        'email' =>
-                            $student->teacher->email,
+                        'email' => $enrollment->teacher->email,
 
-                        'phone' =>
-                            $student->teacher->phone,
+                        'phone' => $enrollment->teacher->phone,
                     ]
                     : null,
 
-                'parents' =>
-                    $parents,
+                'parents' => $parents,
 
-                'schoolYear' =>
-                    $schoolYear,
+                'schoolYear' => $schoolYear,
 
-                'violations' =>
-                    $violationData,
+                'violations' => $violationData,
 
-                'interventions' =>
-                    $interventionData,
+                'interventions' => $interventionData,
 
-                'violationCount' =>
-                    $violationData->count(),
+                'violationCount' => $violationData->count(),
 
-                'interventionCount' =>
-                    $interventionData->count(),
+                'interventionCount' => $interventionData->count(),
             ],
         ]);
     }
 
-    private function schoolYearDates(
-        string $schoolYear
-    ): array {
-        if (!preg_match(
+    private function validateSchoolYear(string $schoolYear): void
+    {
+        if (! preg_match(
             '/^(\d{4})-(\d{4})$/',
             $schoolYear,
             $matches
@@ -371,28 +390,5 @@ class GuidanceArchiveController extends Controller
         if ($endYear !== $startYear + 1) {
             abort(422, 'Invalid school year range.');
         }
-
-        $startDate = Carbon::create(
-            $startYear,
-            6,
-            1,
-            0,
-            0,
-            0
-        );
-
-        $endDate = Carbon::create(
-            $endYear,
-            5,
-            31,
-            23,
-            59,
-            59
-        );
-
-        return [
-            $startDate,
-            $endDate,
-        ];
     }
 }

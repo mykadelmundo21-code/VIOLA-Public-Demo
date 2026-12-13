@@ -1,23 +1,24 @@
 <?php
 
-use Illuminate\Support\Facades\Route;
-
+use App\Http\Controllers\AiDraftController;
 use App\Http\Controllers\AuthController;
-use App\Http\Controllers\GuidanceDashboardController;
-use App\Http\Controllers\GuidanceViolationController;
-use App\Http\Controllers\GuidanceStudentController;
-use App\Http\Controllers\GuidanceAssessmentController;
-use App\Http\Controllers\GuidanceInterventionController;
-use App\Http\Controllers\GuidanceArchiveController;
 use App\Http\Controllers\GuidanceAccountController;
+use App\Http\Controllers\GuidanceArchiveController;
+use App\Http\Controllers\GuidanceAssessmentController;
+use App\Http\Controllers\GuidanceDashboardController;
+use App\Http\Controllers\GuidanceInterventionController;
+use App\Http\Controllers\GuidanceStudentController;
+use App\Http\Controllers\GuidanceViolationController;
 use App\Http\Controllers\NotificationController;
+use App\Http\Controllers\ParentDashboardController;
+use App\Http\Controllers\ParentViolationController;
+use App\Http\Controllers\SecureMediaController;
 use App\Http\Controllers\SettingsController;
 use App\Http\Controllers\TeacherDashboardController;
 use App\Http\Controllers\TeacherStudentController;
 use App\Http\Controllers\TeacherViolationController;
-use App\Http\Controllers\ParentDashboardController;
-use App\Http\Controllers\ParentViolationController;
-
+use App\Http\Controllers\ViolationEvidenceController;
+use Illuminate\Support\Facades\Route;
 
 /*
 |--------------------------------------------------------------------------
@@ -25,21 +26,25 @@ use App\Http\Controllers\ParentViolationController;
 |--------------------------------------------------------------------------
 */
 
+Route::get('/media/stream/{user}/{token}', [
+    SecureMediaController::class,
+    'stream',
+])->name('media.stream')->middleware('signed');
+
 Route::post('/login', [
     AuthController::class,
-    'login'
-]);
+    'login',
+])->middleware('throttle:login');
 
 Route::post('/forgot-password', [
     AuthController::class,
-    'forgotPassword'
-]);
+    'forgotPassword',
+])->middleware('throttle:password-reset-request');
 
 Route::post('/reset-password', [
     AuthController::class,
-    'resetPassword'
-]);
-
+    'resetPassword',
+])->middleware('throttle:password-reset');
 
 /*
 |--------------------------------------------------------------------------
@@ -47,7 +52,10 @@ Route::post('/reset-password', [
 |--------------------------------------------------------------------------
 */
 
-Route::middleware('auth:sanctum')->group(function () {
+Route::middleware([
+    'auth:sanctum',
+    'password.change.required',
+])->group(function () {
 
     /*
     |--------------------------------------------------------------------------
@@ -57,19 +65,18 @@ Route::middleware('auth:sanctum')->group(function () {
 
     Route::get('/me', [
         AuthController::class,
-        'me'
-    ]);
+        'me',
+    ])->withoutMiddleware('password.change.required');
 
     Route::post('/logout', [
         AuthController::class,
-        'logout'
-    ]);
+        'logout',
+    ])->withoutMiddleware('password.change.required');
 
     Route::post('/change-password', [
         AuthController::class,
-        'changePassword'
-    ]);
-
+        'changePassword',
+    ])->withoutMiddleware('password.change.required');
 
     /*
     |--------------------------------------------------------------------------
@@ -79,19 +86,29 @@ Route::middleware('auth:sanctum')->group(function () {
 
     Route::get('/notifications', [
         NotificationController::class,
-        'index'
+        'index',
     ]);
 
     Route::put('/notifications/{notification}/read', [
         NotificationController::class,
-        'markAsRead'
+        'markAsRead',
     ]);
 
     Route::put('/notifications/read-all', [
         NotificationController::class,
-        'markAllAsRead'
+        'markAllAsRead',
     ]);
 
+    /*
+    |--------------------------------------------------------------------------
+    | AI Text Enhancement
+    |--------------------------------------------------------------------------
+    */
+
+    Route::post('/ai/enhance-draft', [
+        AiDraftController::class,
+        'enhanceDraft',
+    ])->middleware('throttle:20,1');
 
     /*
     |--------------------------------------------------------------------------
@@ -101,29 +118,73 @@ Route::middleware('auth:sanctum')->group(function () {
 
     Route::get('/guidance/dashboard', [
         GuidanceDashboardController::class,
-        'index'
+        'index',
     ]);
 
     Route::get('/guidance/students', [
         GuidanceStudentController::class,
-        'index'
+        'index',
+    ]);
+
+    Route::get('/guidance/students/missing-advisers', [
+        GuidanceStudentController::class,
+        'missingAdvisers',
     ]);
 
     Route::get('/guidance/students/{student}', [
         GuidanceStudentController::class,
-        'show'
+        'show',
+    ]);
+
+    Route::delete('/guidance/students/{student}/parents/{parent}', [
+        GuidanceStudentController::class,
+        'unlinkParent',
     ]);
 
     Route::get('/guidance/violations', [
         GuidanceViolationController::class,
-        'index'
+        'index',
+    ]);
+
+    Route::get('/guidance/violations/students', [
+        TeacherViolationController::class,
+        'students',
+    ])->middleware('throttle:30,1');
+
+    Route::get('/guidance/violations/types', [
+        TeacherViolationController::class,
+        'types',
+    ]);
+
+    Route::post('/guidance/violations', [
+        TeacherViolationController::class,
+        'store',
     ]);
 
     Route::put('/guidance/violations/{violation}', [
         GuidanceViolationController::class,
-        'update'
+        'update',
     ]);
 
+    Route::get('/violations/{violationId}/evidence', [
+        ViolationEvidenceController::class,
+        'show',
+    ]);
+
+    Route::get('/guidance/violations/{violationId}/evidence', [
+        ViolationEvidenceController::class,
+        'index',
+    ]);
+
+    Route::post('/guidance/violations/{violationId}/evidence', [
+        ViolationEvidenceController::class,
+        'store',
+    ]);
+
+    Route::get('/guidance/violations/{violationId}/evidence/{evidenceId}', [
+        ViolationEvidenceController::class,
+        'showInvestigation',
+    ]);
 
     /*
     |--------------------------------------------------------------------------
@@ -133,14 +194,13 @@ Route::middleware('auth:sanctum')->group(function () {
 
     Route::get('/guidance/assessment-suggestions', [
         GuidanceAssessmentController::class,
-        'suggestions'
+        'suggestions',
     ]);
 
     Route::get('/guidance/assessment-suggestions/{violationId}/review', [
         GuidanceAssessmentController::class,
-        'review'
+        'review',
     ]);
-
 
     /*
     |--------------------------------------------------------------------------
@@ -150,29 +210,28 @@ Route::middleware('auth:sanctum')->group(function () {
 
     Route::get('/guidance/interventions', [
         GuidanceInterventionController::class,
-        'index'
+        'index',
     ]);
 
     Route::post('/guidance/interventions', [
         GuidanceInterventionController::class,
-        'store'
+        'store',
     ]);
 
     Route::put('/guidance/interventions/{intervention}', [
         GuidanceInterventionController::class,
-        'update'
+        'update',
     ]);
 
     Route::get('/guidance/interventions/{intervention}/history', [
         GuidanceInterventionController::class,
-        'history'
+        'history',
     ]);
 
     Route::post('/guidance/interventions/{intervention}/notify-parent', [
         GuidanceInterventionController::class,
-        'notifyParent'
+        'notifyParent',
     ]);
-
 
     /*
     |--------------------------------------------------------------------------
@@ -182,14 +241,13 @@ Route::middleware('auth:sanctum')->group(function () {
 
     Route::get('/guidance/archive', [
         GuidanceArchiveController::class,
-        'index'
+        'index',
     ]);
 
     Route::get('/guidance/archive/{student}', [
         GuidanceArchiveController::class,
-        'show'
+        'show',
     ]);
-
 
     /*
     |--------------------------------------------------------------------------
@@ -199,29 +257,58 @@ Route::middleware('auth:sanctum')->group(function () {
 
     Route::get('/guidance/accounts/check-email', [
         GuidanceAccountController::class,
-        'checkEmail'
+        'checkEmail',
+    ]);
+
+    Route::get('/guidance/accounts/active', [
+        GuidanceAccountController::class,
+        'activeAccounts',
+    ]);
+
+    Route::delete('/guidance/accounts/{account}', [
+        GuidanceAccountController::class,
+        'deactivateAccount',
+    ]);
+
+    Route::post('/guidance/accounts/guidance', [
+        GuidanceAccountController::class,
+        'createGuidance',
     ]);
 
     Route::post('/guidance/accounts/teacher', [
         GuidanceAccountController::class,
-        'createTeacher'
+        'createTeacher',
     ]);
 
     Route::post('/guidance/accounts/parent', [
         GuidanceAccountController::class,
-        'createParent'
+        'createParent',
+    ]);
+
+    Route::post('/guidance/accounts/parent/{parent}/resend', [
+        GuidanceAccountController::class,
+        'resendParentCredentials',
+    ]);
+
+    Route::post('/guidance/accounts/{account}/resend', [
+        GuidanceAccountController::class,
+        'resendManagedAccountCredentials',
+    ]);
+
+    Route::post('/guidance/accounts/guidance/bulk', [
+        GuidanceAccountController::class,
+        'bulkGuidance',
     ]);
 
     Route::post('/guidance/accounts/teachers/bulk', [
         GuidanceAccountController::class,
-        'bulkTeachers'
+        'bulkTeachers',
     ]);
 
     Route::post('/guidance/accounts/parents/bulk', [
         GuidanceAccountController::class,
-        'bulkParents'
+        'bulkParents',
     ]);
-
 
     /*
     |--------------------------------------------------------------------------
@@ -231,29 +318,28 @@ Route::middleware('auth:sanctum')->group(function () {
 
     Route::get('/teacher/dashboard', [
         TeacherDashboardController::class,
-        'index'
+        'index',
     ]);
 
     Route::get('/teacher/students', [
         TeacherStudentController::class,
-        'index'
+        'index',
     ]);
 
     Route::post('/teacher/students', [
         TeacherStudentController::class,
-        'store'
+        'store',
     ]);
 
     Route::post('/teacher/students/bulk', [
         TeacherStudentController::class,
-        'bulkStore'
+        'bulkStore',
     ]);
 
-    Route::put('/teacher/students/{student}', [
+    Route::put('/teacher/students/{enrollment}', [
         TeacherStudentController::class,
-        'update'
+        'update',
     ]);
-
 
     /*
     |--------------------------------------------------------------------------
@@ -263,24 +349,23 @@ Route::middleware('auth:sanctum')->group(function () {
 
     Route::get('/teacher/violations', [
         TeacherViolationController::class,
-        'index'
+        'index',
     ]);
 
     Route::get('/teacher/violations/students', [
         TeacherViolationController::class,
-        'students'
-    ]);
+        'students',
+    ])->middleware('throttle:30,1');
 
     Route::get('/teacher/violations/types', [
         TeacherViolationController::class,
-        'types'
+        'types',
     ]);
 
     Route::post('/teacher/violations', [
         TeacherViolationController::class,
-        'store'
+        'store',
     ]);
-
 
     /*
     |--------------------------------------------------------------------------
@@ -290,14 +375,13 @@ Route::middleware('auth:sanctum')->group(function () {
 
     Route::get('/parent/dashboard', [
         ParentDashboardController::class,
-        'index'
+        'index',
     ]);
 
     Route::get('/parent/violations', [
         ParentViolationController::class,
-        'index'
+        'index',
     ]);
-
 
     /*
     |--------------------------------------------------------------------------
@@ -307,22 +391,22 @@ Route::middleware('auth:sanctum')->group(function () {
 
     Route::get('/settings/profile', [
         SettingsController::class,
-        'profile'
+        'profile',
     ]);
 
     Route::put('/settings/profile', [
         SettingsController::class,
-        'updateProfile'
+        'updateProfile',
     ]);
 
     Route::post('/settings/profile/photo', [
         SettingsController::class,
-        'updatePhoto'
+        'updatePhoto',
     ]);
 
     Route::put('/settings/preferences', [
         SettingsController::class,
-        'updatePreferences'
+        'updatePreferences',
     ]);
 
 });

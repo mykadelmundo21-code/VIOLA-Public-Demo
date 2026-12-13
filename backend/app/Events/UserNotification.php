@@ -49,11 +49,11 @@ class UserNotification implements ShouldBroadcastNow
     public function broadcastWith(): array
     {
         return [
-            'id' => (string) $this->notification->id,
+            'id' => \App\Services\IdHasher::encode($this->notification->id),
             'title' => $this->notification->title,
             'message' => $this->notification->message,
             'type' => $this->notification->type,
-            'violationId' => $this->notification->violation_id,
+            'violationId' => $this->notification->violation_id ? \App\Services\IdHasher::encode($this->notification->violation_id) : null,
             'status' => $this->notification->status,
             'time' => $this->notification->created_at?->toISOString(),
             'read_at' => $this->notification->read_at?->toISOString(),

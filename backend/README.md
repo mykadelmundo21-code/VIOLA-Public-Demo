@@ -41,6 +41,14 @@ php artisan boost:install
 
 Boost provides your agent 15+ tools and skills that help agents build Laravel applications while following best practices.
 
+## Scheduled Account Cleanup
+
+Deactivated accounts are permanently deleted after 30 days by the Laravel scheduler. Configure the server to run Laravel's scheduler every minute:
+
+```cron
+* * * * * cd /path/to/backend && php artisan schedule:run >> /dev/null 2>&1
+```
+
 ## Contributing
 
 Thank you for considering contributing to the Laravel framework! The contribution guide can be found in the [Laravel documentation](https://laravel.com/docs/contributions).

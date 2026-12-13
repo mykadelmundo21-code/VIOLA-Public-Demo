@@ -1,0 +1,15 @@
+export const GUIDANCE_INTERVENTION_TYPES = [
+  "Counseling",
+  "Parent Conference",
+  "Behavioral Monitoring",
+  "Behavior Management",
+  "Restorative Action",
+  "Psychosocial Support / Aftercare",
+  "Life Skills and Values Formation",
+  "Parenting / Family Intervention",
+  "Home Visitation",
+  "Referral",
+  "Seminar / Workshop",
+  "Health Services",
+  "Other",
+];

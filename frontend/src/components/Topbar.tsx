@@ -2,15 +2,15 @@ import {
   useEffect,
   useState,
 } from "react";
-import { useLocation } from "react-router-dom";
+import {
+  useLocation,
+  useNavigate,
+} from "react-router-dom";
 import NotificationBell from "./NotificationBell";
-
-type TopbarProps = {
-  onMenuClick: () => void;
-};
+import BrandIdentity from "./BrandIdentity";
 
 type UserProfile = {
-  id: number;
+  id: number | string;
   name: string;
   email: string;
   contact: string;
@@ -18,56 +18,12 @@ type UserProfile = {
   photo: string | null;
 };
 
-const API_BASE_URL =
-  import.meta.env.VITE_API_URL ||
-  "http://127.0.0.1:8000/api";
-
-const pageTitles: Record<string, string> = {
-  "/guidance":
-    "Dashboard",
-
-  "/guidance/students":
-    "Students",
-
-  "/guidance/violations":
-    "Violations",
-
-  "/guidance/assessments":
-    "Assessments",
-
-  "/guidance/interventions":
-    "Interventions",
-
-  "/guidance/archive":
-    "Archive History",
-
-  "/guidance/reports":
-    "Reports",
-
-  "/guidance/accounts":
-    "Account Management",
-
-  "/teacher":
-    "Dashboard",
-
-  "/teacher/students":
-    "Students",
-
-  "/teacher/violations":
-    "Report Violation",
-
-  "/parent":
-    "Dashboard",
-
-  "/parent/student":
-    "My Student",
-
-  "/parent/violations":
-    "Violations",
-
-  "/settings":
-    "Settings",
+type ProfileUpdate = Partial<UserProfile> & {
+  phone?: string | null;
+  profile_photo?: string | null;
 };
+
+import { API_BASE_URL } from "../config/api";
 
 function getAuthToken(): string | null {
   return (
@@ -114,9 +70,12 @@ function normalizePhotoUrl(
 function getRoleName(
   role: string,
 ): string {
-  switch (role) {
+  switch (role.toLowerCase()) {
     case "guidance":
       return "Administrator";
+
+    case "guidance_assistant":
+      return "Guidance Assistant";
 
     case "teacher":
       return "Faculty";
@@ -129,11 +88,11 @@ function getRoleName(
   }
 }
 
-export default function Topbar({
-  onMenuClick,
-}: TopbarProps) {
+export default function Topbar() {
   const location =
     useLocation();
+  const navigate =
+    useNavigate();
 
   const path =
     location.pathname;
@@ -215,25 +174,39 @@ export default function Topbar({
       };
 
     fetchProfile();
-  }, [path]);
+  }, []);
 
   useEffect(() => {
     const handleProfileUpdate =
       (event: Event) => {
         const customEvent =
-          event as CustomEvent<UserProfile>;
+          event as CustomEvent<ProfileUpdate>;
 
         if (!customEvent.detail) {
           return;
         }
 
-        setProfile({
-          ...customEvent.detail,
+        const updatedProfile = customEvent.detail;
+        const photo =
+          updatedProfile.photo !== undefined
+            ? updatedProfile.photo
+            : updatedProfile.profile_photo;
+
+        setProfile((current) => ({
+          id: updatedProfile.id ?? current?.id ?? "",
+          name: updatedProfile.name ?? current?.name ?? "",
+          email: updatedProfile.email ?? current?.email ?? "",
+          contact:
+            updatedProfile.contact ??
+            updatedProfile.phone ??
+            current?.contact ??
+            "",
+          role: updatedProfile.role ?? current?.role ?? "",
           photo:
-            normalizePhotoUrl(
-              customEvent.detail.photo,
-            ),
-        });
+            photo === undefined
+              ? current?.photo ?? null
+              : normalizePhotoUrl(photo),
+        }));
       };
 
     window.addEventListener(
@@ -327,46 +300,38 @@ export default function Topbar({
       .toUpperCase() ||
     fallbackInitials;
 
-  const pageTitle =
-    pageTitles[path] ||
-    "Overview";
-
   return (
-    <header className="sticky top-0 z-30 flex min-h-20 w-full items-center justify-between border-b border-gray-200 bg-white/95 px-4 backdrop-blur-md dark:border-gray-800 dark:bg-gray-900/95 sm:px-5 md:px-8">
-      <div className="flex min-w-0 flex-1 items-center gap-3">
+    <header className="sticky top-0 z-30 isolate flex min-h-[4.5rem] w-full items-center justify-between border-b border-violet-100/80 bg-white/20 px-3 backdrop-blur-xl dark:border-gray-800 dark:bg-gray-900/20 sm:min-h-20 sm:px-5 md:px-8">
+      <div
+        aria-hidden="true"
+        className="absolute inset-0 bg-gradient-to-r from-white/0 via-white/35 to-white/85 dark:from-gray-900/0 dark:via-gray-900/35 dark:to-gray-900/85 sm:from-white/15 sm:via-white/75 sm:to-white dark:sm:from-gray-900/15 dark:sm:via-gray-900/75 dark:sm:to-gray-900"
+      />
 
-        <button
-          type="button"
-          onClick={onMenuClick}
-          aria-label="Open navigation menu"
-          aria-expanded="false"
-          className="relative z-50 flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-gray-200 bg-white text-xl text-gray-700 shadow-sm transition hover:bg-gray-50 hover:text-gray-900 active:scale-95 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700 lg:hidden"
-        >
-          <span className="pointer-events-none leading-none">
-            ☰
-          </span>
-        </button>
+      <div className="relative z-10 flex min-w-0 flex-1 items-center">
+        <BrandIdentity
+          compact
+          className="text-gray-950 dark:text-white [&_span]:font-black [&>div:nth-child(2)]:mt-1 [&>div:nth-child(2)]:rounded-md [&>div:nth-child(2)]:border [&>div:nth-child(2)]:border-white/80 [&>div:nth-child(2)]:bg-white/75 [&>div:nth-child(2)]:px-1.5 [&>div:nth-child(2)]:py-1 [&>div:nth-child(2)]:shadow-sm [&>div:nth-child(2)]:backdrop-blur-sm dark:[&>div:nth-child(2)]:border-gray-600/80 dark:[&>div:nth-child(2)]:bg-gray-900/80 sm:hidden"
+        />
 
-        <div className="min-w-0">
-
-          <p className="truncate text-[10px] font-medium uppercase tracking-wider text-gray-400 sm:text-xs">
+        <div className="hidden min-w-0 sm:block">
+          <p className="hidden truncate rounded-full border border-white/60 bg-white/70 px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[0.16em] text-violet-700 shadow-sm backdrop-blur-sm sm:block sm:text-xs dark:border-gray-700/60 dark:bg-gray-900/70 dark:text-violet-300">
             {portal}
           </p>
-
-          <h2 className="truncate text-base font-bold text-gray-900 sm:text-lg dark:text-white">
-            {pageTitle}
-          </h2>
-
         </div>
       </div>
 
-      <div className="ml-3 flex shrink-0 items-center gap-2 sm:gap-4">
+      <div className="relative z-10 ml-2 flex shrink-0 items-center gap-1.5 sm:ml-3 sm:gap-4">
 
         <NotificationBell />
 
         <div className="hidden h-8 w-px bg-gray-200 sm:block dark:bg-gray-700" />
 
-        <div className="flex items-center gap-2 sm:gap-3">
+        <button
+          type="button"
+          aria-label={`Open settings for ${userName}`}
+          onClick={() => navigate("/settings")}
+          className="flex items-center gap-2 rounded-lg text-left transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500 focus-visible:ring-offset-2 sm:gap-3"
+        >
 
           {profile?.photo ? (
             <img
@@ -402,7 +367,7 @@ export default function Topbar({
             </p>
 
           </div>
-        </div>
+        </button>
       </div>
     </header>
   );

@@ -4,10 +4,12 @@ import {
   useLocation,
   useNavigate,
 } from "react-router-dom";
+import BrandIdentity from "./BrandIdentity";
+import NavigationIcon, { type NavigationIconName } from "./NavigationIcon";
 
 type MenuItem = {
   label: string;
-  icon: string;
+  icon: NavigationIconName;
   path: string;
 };
 
@@ -21,52 +23,56 @@ type User = {
 
 type SidebarProps = {
   mobileOpen: boolean;
+  onOpen: () => void;
   onClose: () => void;
 };
 
-const API_BASE_URL =
-  import.meta.env.VITE_API_URL ||
-  "http://127.0.0.1:8000/api";
+import { API_BASE_URL } from "../config/api";
 
 const guidanceMenu: MenuItem[] = [
   {
     label: "Dashboard",
-    icon: "⌂",
+    icon: "dashboard",
     path: "/guidance",
   },
   {
     label: "Students",
-    icon: "◉",
+    icon: "students",
     path: "/guidance/students",
   },
   {
     label: "Violations",
-    icon: "!",
+    icon: "violations",
     path: "/guidance/violations",
   },
   {
+    label: "Report Violation",
+    icon: "report",
+    path: "/guidance/report-violation",
+  },
+  {
     label: "Assessments",
-    icon: "✓",
+    icon: "assessments",
     path: "/guidance/assessments",
   },
   {
     label: "Interventions",
-    icon: "↗",
+    icon: "interventions",
     path: "/guidance/interventions",
   },
   {
     label: "Archive History",
-    icon: "▣",
+    icon: "archive",
     path: "/guidance/archive",
   },
   {
     label: "Reports",
-    icon: "▤",
+    icon: "reports",
     path: "/guidance/reports",
   },
   {
     label: "Account Management",
-    icon: "♙",
+    icon: "accounts",
     path: "/guidance/accounts",
   },
 ];
@@ -74,35 +80,40 @@ const guidanceMenu: MenuItem[] = [
 const teacherMenu: MenuItem[] = [
   {
     label: "Dashboard",
-    icon: "⌂",
+    icon: "dashboard",
     path: "/teacher",
   },
   {
     label: "Students",
-    icon: "◉",
+    icon: "students",
     path: "/teacher/students",
   },
   {
     label: "Violations",
-    icon: "!",
+    icon: "violations",
     path: "/teacher/violations",
+  },
+  {
+    label: "Violation History",
+    icon: "history",
+    path: "/teacher/violation-history",
   },
 ];
 
 const parentMenu: MenuItem[] = [
   {
     label: "Dashboard",
-    icon: "⌂",
+    icon: "dashboard",
     path: "/parent",
   },
   {
     label: "My Student",
-    icon: "◉",
+    icon: "students",
     path: "/parent/student",
   },
   {
     label: "Violations",
-    icon: "!",
+    icon: "violations",
     path: "/parent/violations",
   },
 ];
@@ -143,6 +154,7 @@ function clearAuthStorage() {
 function getHomePath(role: string) {
   switch (role.toLowerCase()) {
     case "guidance":
+    case "guidance_assistant":
       return "/guidance";
 
     case "teacher":
@@ -158,6 +170,7 @@ function getHomePath(role: string) {
 
 export default function Sidebar({
   mobileOpen,
+  onOpen,
   onClose,
 }: SidebarProps) {
   const location = useLocation();
@@ -220,6 +233,15 @@ export default function Sidebar({
       return guidanceMenu;
     }
 
+    if (currentPortal === "guidance_assistant") {
+      return guidanceMenu.filter(
+        (item) =>
+          item.path !== "/guidance/archive" &&
+          item.path !== "/guidance/reports" &&
+          item.path !== "/guidance/accounts",
+      );
+    }
+
     if (currentPortal === "teacher") {
       return teacherMenu;
     }
@@ -231,9 +253,25 @@ export default function Sidebar({
     return [];
   }, [currentPortal]);
 
+  const mobileMenuItems = menuItems.filter((item) =>
+    [
+      "/guidance",
+      "/guidance/students",
+      "/guidance/violations",
+      "/guidance/report-violation",
+      "/teacher",
+      "/teacher/students",
+      "/teacher/violations",
+      "/teacher/violation-history",
+      "/parent",
+      "/parent/student",
+      "/parent/violations",
+    ].includes(item.path),
+  );
+
   useEffect(() => {
     const expectedPrefix =
-      currentPortal === "guidance"
+      currentPortal === "guidance" || currentPortal === "guidance_assistant"
         ? "/guidance"
         : currentPortal === "teacher"
           ? "/teacher"
@@ -370,15 +408,15 @@ export default function Sidebar({
             to={item.path}
             end
             className={({ isActive }) =>
-              `flex items-center rounded-lg px-3 py-3 text-sm font-medium transition ${
+              `flex items-center rounded-xl px-3 py-3 text-sm font-medium transition ${
                 isActive
-                  ? "bg-red-700 text-white shadow-sm"
-                  : "text-gray-300 hover:bg-gray-700 hover:text-white dark:text-gray-400"
+                  ? "bg-violet-600 text-white shadow-lg shadow-violet-950/20"
+                  : "text-slate-300 hover:bg-white/10 hover:text-white"
               }`
             }
           >
-            <span className="flex w-7 justify-center text-base">
-              {item.icon}
+            <span className="flex w-7 justify-center">
+              <NavigationIcon name={item.icon} />
             </span>
 
             <span>{item.label}</span>
@@ -386,20 +424,20 @@ export default function Sidebar({
         ))}
       </nav>
 
-      <div className="border-t border-gray-700 p-3">
+      <div className="border-t border-white/10 p-3">
         <NavLink
           to="/settings"
           end
           className={({ isActive }) =>
-            `flex w-full items-center rounded-lg px-3 py-3 text-sm font-medium transition ${
+            `flex w-full items-center rounded-xl px-3 py-3 text-sm font-medium transition ${
               isActive
-                ? "bg-gray-700 text-white"
-                : "text-gray-300 hover:bg-gray-700 hover:text-white"
+                ? "bg-violet-600 text-white"
+                : "text-slate-300 hover:bg-white/10 hover:text-white"
             }`
           }
         >
-          <span className="mr-3">
-            ⚙
+          <span className="mr-3 flex w-7 justify-center">
+            <NavigationIcon name="settings" />
           </span>
 
           Settings
@@ -409,10 +447,10 @@ export default function Sidebar({
           type="button"
           onClick={handleLogout}
           disabled={loggingOut}
-          className="mt-1 flex w-full items-center rounded-lg px-3 py-3 text-sm font-medium text-gray-300 transition hover:bg-gray-700 hover:text-white disabled:cursor-not-allowed disabled:opacity-60"
+          className="mt-1 flex w-full items-center rounded-xl px-3 py-3 text-sm font-medium text-slate-300 transition hover:bg-white/10 hover:text-white disabled:cursor-not-allowed disabled:opacity-60"
         >
-          <span className="mr-3">
-            ↪
+          <span className="mr-3 flex w-7 justify-center">
+            <NavigationIcon name="logout" />
           </span>
 
           {loggingOut
@@ -425,21 +463,9 @@ export default function Sidebar({
 
   return (
     <>
-      <aside className="fixed inset-y-0 left-0 z-40 hidden w-64 border-r border-gray-700 bg-gray-800 text-white lg:flex lg:flex-col dark:border-gray-700 dark:bg-gray-800">
-        <div className="flex h-20 shrink-0 items-center border-b border-gray-700 px-6">
-          <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-red-700 font-bold">
-            V
-          </div>
-
-          <div className="ml-3">
-            <h1 className="font-bold tracking-wide">
-              VIOLA
-            </h1>
-
-            <p className="text-[10px] text-gray-400">
-              Monitoring & Intervention
-            </p>
-          </div>
+      <aside className="fixed inset-y-0 left-0 z-40 hidden w-64 border-r border-white/10 bg-[#171532] text-white shadow-2xl shadow-violet-950/10 lg:flex lg:flex-col">
+        <div className="flex min-h-28 shrink-0 items-center border-b border-white/10 px-5 py-4">
+          <BrandIdentity className="w-full" />
         </div>
 
         {navigationContent}
@@ -450,39 +476,27 @@ export default function Sidebar({
           type="button"
           aria-label="Close navigation"
           onClick={onClose}
-          className="fixed inset-0 z-40 bg-black/50 backdrop-blur-[2px] lg:hidden"
+          className="fixed inset-0 z-40 bg-slate-950/55 backdrop-blur-sm lg:hidden"
         />
       )}
 
       <aside
-        className={`fixed inset-y-0 left-0 z-50 flex w-72 max-w-[85vw] flex-col border-r border-gray-700 bg-gray-800 text-white shadow-2xl transition-transform duration-300 ease-in-out lg:hidden ${
+        className={`fixed inset-y-0 right-0 z-50 flex w-72 max-w-[85vw] flex-col border-l border-white/10 bg-[#171532] text-white shadow-2xl transition-transform duration-300 ease-in-out lg:hidden ${
           mobileOpen
             ? "translate-x-0"
-            : "-translate-x-full"
+            : "translate-x-full"
         }`}
       >
-        <div className="flex h-20 shrink-0 items-center justify-between border-b border-gray-700 px-5">
-          <div className="flex items-center">
-            <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-red-700 font-bold">
-              V
-            </div>
-
-            <div className="ml-3">
-              <h1 className="font-bold tracking-wide">
-                VIOLA
-              </h1>
-
-              <p className="text-[10px] text-gray-400">
-                Monitoring & Intervention
-              </p>
-            </div>
+        <div className="flex min-h-28 shrink-0 items-center justify-between border-b border-white/10 px-5 py-4">
+          <div className="min-w-0">
+            <BrandIdentity />
           </div>
 
           <button
             type="button"
             onClick={onClose}
             aria-label="Close menu"
-            className="flex h-9 w-9 items-center justify-center rounded-lg text-xl text-gray-300 transition hover:bg-gray-700 hover:text-white"
+            className="flex h-9 w-9 items-center justify-center rounded-xl text-xl text-slate-300 transition hover:bg-white/10 hover:text-white"
           >
             ×
           </button>
@@ -490,6 +504,74 @@ export default function Sidebar({
 
         {navigationContent}
       </aside>
+
+      <nav
+        aria-label="Mobile navigation"
+        className="fixed inset-x-0 bottom-0 z-30 border-t border-violet-100 bg-white/95 px-1 pb-[max(env(safe-area-inset-bottom),0.35rem)] pt-2 shadow-[0_-8px_30px_rgba(45,35,100,0.08)] backdrop-blur-xl dark:border-gray-800 dark:bg-gray-900/95 lg:hidden"
+      >
+        <div className="mx-auto grid max-w-lg grid-flow-col auto-cols-fr items-stretch">
+          {mobileMenuItems.map((item) => (
+            <NavLink
+              key={item.path}
+              to={item.path}
+              end
+              aria-label={item.label}
+              className={({ isActive }) =>
+                `flex min-w-0 flex-1 flex-col items-center gap-1 rounded-xl px-1 py-1.5 text-[11px] font-semibold transition ${
+                  isActive
+                    ? "text-violet-700 dark:text-violet-300"
+                    : "text-slate-500 dark:text-slate-400"
+                }`
+              }
+            >
+              {({ isActive }) => (
+                <>
+                  <span
+                    className={`flex h-10 w-10 items-center justify-center rounded-xl ${
+                      isActive
+                        ? "bg-violet-100 dark:bg-violet-500/20"
+                        : ""
+                    }`}
+                  >
+                    <NavigationIcon name={item.icon} className="h-6 w-6" />
+                  </span>
+                  <span className="h-4 max-w-full truncate text-[11px] leading-4">
+                    {item.label === "Report Violation"
+                      ? "Report"
+                      : item.label === "My Student"
+                        ? "Student"
+                        : item.label}
+                  </span>
+                </>
+              )}
+            </NavLink>
+          ))}
+          <button
+            type="button"
+            onClick={onOpen}
+            aria-label="Open navigation menu"
+            aria-expanded={mobileOpen}
+            className={`flex min-w-0 flex-1 flex-col items-center gap-1 rounded-xl px-1 py-1.5 text-[11px] font-semibold transition ${
+              mobileOpen
+                ? "text-violet-700 dark:text-violet-300"
+                : "text-slate-500 dark:text-slate-400"
+            }`}
+          >
+            <span
+              className={`flex h-10 w-10 items-center justify-center rounded-xl ${
+                mobileOpen
+                  ? "bg-violet-100 dark:bg-violet-500/20"
+                  : ""
+              }`}
+            >
+              <NavigationIcon name="menu" className="h-6 w-6" />
+            </span>
+            <span className="h-4 max-w-full truncate text-[11px] leading-4">
+              Menu
+            </span>
+          </button>
+        </div>
+      </nav>
     </>
   );
 }

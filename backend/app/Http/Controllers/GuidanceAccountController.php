@@ -5,26 +5,143 @@ namespace App\Http\Controllers;
 use App\Models\ParentInformation;
 use App\Models\Student;
 use App\Models\User;
+use App\Services\IdHasher;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 
 class GuidanceAccountController extends Controller
 {
+    private const ACCOUNT_NAME_MAX_LENGTH = 40;
+    private const ACCOUNT_NAME_PATTERN = "/^(?=.*\\p{L})[\\p{L}\\p{M} .’'-]+$/u";
+
     private function authorizeGuidance(Request $request): ?JsonResponse
     {
         $user = $request->user();
 
-        if (!$user || $user->role !== 'guidance') {
+        if (! $user || ! $user->hasPermission('guidance.accounts')) {
             return response()->json([
                 'message' => 'Unauthorized.',
             ], 403);
         }
 
         return null;
+    }
+
+    private function authorizeAccountManagement(Request $request): ?JsonResponse
+    {
+        if ($response = $this->authorizeGuidance($request)) {
+            return $response;
+        }
+
+        if ($request->user()->role !== 'guidance') {
+            return response()->json([
+                'message' => 'Unauthorized.',
+            ], 403);
+        }
+
+        return null;
+    }
+
+    public function activeAccounts(Request $request): JsonResponse
+    {
+        if ($response = $this->authorizeAccountManagement($request)) {
+            return $response;
+        }
+
+        if (! Schema::hasColumn('users', 'is_active')) {
+            return response()->json([
+                'data' => [],
+            ]);
+        }
+
+        $accounts = User::query()
+            ->where('is_active', true)
+            ->orderBy('name')
+            ->get(['id', 'name', 'email', 'role', 'created_at']);
+
+        return response()->json([
+            'data' => $accounts->map(fn (User $account) => [
+                'id' => IdHasher::encode($account->id),
+                'name' => $account->name,
+                'email' => $account->email,
+                'role' => $account->role,
+                'created_at' => $account->created_at?->toISOString(),
+            ]),
+        ]);
+    }
+
+    public function deactivateAccount(Request $request, string $account): JsonResponse
+    {
+        if ($response = $this->authorizeAccountManagement($request)) {
+            return $response;
+        }
+
+        if (! Schema::hasColumn('users', 'is_active')) {
+            return response()->json([
+                'message' => 'Account management is unavailable until the database migration has been applied.',
+            ], 409);
+        }
+
+        $accountId = IdHasher::decode($account);
+        if ($accountId === null) {
+            return response()->json([
+                'message' => 'Account not found.',
+            ], 404);
+        }
+
+        if ($accountId === $request->user()->id) {
+            return response()->json([
+                'message' => 'You cannot deactivate your own account.',
+            ], 422);
+        }
+
+        $target = User::query()
+            ->where('is_active', true)
+            ->find($accountId);
+
+        if (! $target) {
+            return response()->json([
+                'message' => 'Active account not found.',
+            ], 404);
+        }
+
+        DB::transaction(function () use ($target): void {
+            $target->forceFill([
+                'is_active' => false,
+                'deactivated_at' => now(),
+            ])->save();
+            $target->tokens()->delete();
+        });
+
+        return response()->json([
+            'message' => 'Account deactivated. It will be permanently deleted after 30 days.',
+        ]);
+    }
+
+    private function hasValidAccountName(string $name): bool
+    {
+        return Str::length($name) <= self::ACCOUNT_NAME_MAX_LENGTH &&
+            preg_match(self::ACCOUNT_NAME_PATTERN, $name) === 1;
+    }
+
+    private function hasValidOptionalPhone(string $phone): bool
+    {
+        return $phone === '' || preg_match('/^[0-9]{11}$/', $phone) === 1;
+    }
+
+    private function sf1ContactForAccount(?string $contact): ?string
+    {
+        $contact = trim((string) $contact);
+
+        return preg_match('/^[0-9]{11}$/', $contact) === 1
+            ? $contact
+            : null;
     }
 
     private function normalizeEmail(string $email): string
@@ -141,8 +258,7 @@ class GuidanceAccountController extends Controller
                 'Failed to send VIOLA temporary password email.',
                 [
                     'user_id' => $user->id,
-                    'email' => $user->email,
-                    'error' => $e->getMessage(),
+                    'exception_class' => $e::class,
                 ]
             );
 
@@ -173,7 +289,7 @@ class GuidanceAccountController extends Controller
             [$email]
         )->first();
 
-        if (!$user) {
+        if (! $user) {
             return response()->json([
                 'available' => true,
                 'exists' => false,
@@ -196,9 +312,9 @@ class GuidanceAccountController extends Controller
         }
 
         $validated = $request->validate([
-            'name' => ['required', 'string', 'max:255'],
+            'name' => ['required', 'string', 'max:40', 'regex:'.self::ACCOUNT_NAME_PATTERN],
             'email' => ['required', 'email', 'max:255'],
-            'phone' => ['nullable', 'string', 'max:20'],
+            'phone' => ['nullable', 'string', 'regex:/^[0-9]{11}$/'],
         ]);
 
         $email = $this->normalizeEmail($validated['email']);
@@ -210,8 +326,7 @@ class GuidanceAccountController extends Controller
 
         if ($existing) {
             return response()->json([
-                'message' =>
-                    'This email is already registered. A duplicate teacher account cannot be created.',
+                'message' => 'This email is already registered. A duplicate teacher account cannot be created.',
                 'existingRole' => $existing->role,
             ], 409);
         }
@@ -230,10 +345,9 @@ class GuidanceAccountController extends Controller
             $temporaryPassword
         );
 
-        if (!$emailSent) {
+        if (! $emailSent) {
             return response()->json([
-                'message' =>
-                    'We could not send the account details to the email address provided. Please check the email address and try again.',
+                'message' => 'We could not send the account details to the email address provided. Please check the email address and try again.',
                 'data' => [
                     'name' => $teacherCandidate->name,
                     'email' => $teacherCandidate->email,
@@ -263,7 +377,7 @@ class GuidanceAccountController extends Controller
         return response()->json([
             'message' => 'Teacher account created successfully. The account details have been sent to the email address provided.',
             'data' => [
-                'id' => $teacher->id,
+                'id' => IdHasher::encode($teacher->id),
                 'name' => $teacher->name,
                 'email' => $teacher->email,
                 'phone' => $teacher->phone,
@@ -282,9 +396,9 @@ class GuidanceAccountController extends Controller
         }
 
         $validated = $request->validate([
-            'name' => ['required', 'string', 'max:255'],
+            'name' => ['required', 'string', 'max:40', 'regex:'.self::ACCOUNT_NAME_PATTERN],
             'email' => ['required', 'email', 'max:255'],
-            'phone' => ['nullable', 'string', 'max:20'],
+            'phone' => ['nullable', 'string', 'regex:/^[0-9]{11}$/'],
             'student_lrn' => ['required', 'string', 'max:255'],
         ]);
 
@@ -293,10 +407,9 @@ class GuidanceAccountController extends Controller
 
         $student = Student::where('student_id', $lrn)->first();
 
-        if (!$student) {
+        if (! $student) {
             return response()->json([
-                'message' =>
-                    'Student LRN was not found. Please check the LRN and try again.',
+                'message' => 'Student LRN was not found. Please check the LRN and try again.',
             ], 422);
         }
 
@@ -305,10 +418,9 @@ class GuidanceAccountController extends Controller
             $student->id
         )->first();
 
-        if (!$parentInformation) {
+        if (! $parentInformation) {
             return response()->json([
-                'message' =>
-                    'Parent information is not available for this student. Please ask the teacher to register the parent information first.',
+                'message' => 'Parent information is not available for this student. Please ask the teacher to register the parent information first.',
             ], 422);
         }
 
@@ -316,11 +428,13 @@ class GuidanceAccountController extends Controller
             'LOWER(email) = ?',
             [$email]
         )->first();
+        $accountPhone = ! empty($validated['phone'])
+            ? $validated['phone']
+            : $this->sf1ContactForAccount($parentInformation->parent_contact);
 
         if ($existing && $existing->role !== 'parent') {
             return response()->json([
-                'message' =>
-                    'This email address is already being used for another type of account. Please use a different email address.',
+                'message' => 'This email address is already being used for another type of account. Please use a different email address.',
                 'existingRole' => $existing->role,
             ], 409);
         }
@@ -333,9 +447,12 @@ class GuidanceAccountController extends Controller
 
             if ($alreadyLinked) {
                 return response()->json([
-                    'message' =>
-                        'This parent is already linked to this student.',
+                    'message' => 'This parent is already linked to this student.',
                 ], 409);
+            }
+
+            if (! $existing->phone && $accountPhone) {
+                $existing->update(['phone' => $accountPhone]);
             }
 
             DB::table('parent_students')->insert([
@@ -346,29 +463,27 @@ class GuidanceAccountController extends Controller
             ]);
 
             return response()->json([
-                'message' =>
-                    'The existing parent account has been linked to the student successfully.',
+                'message' => 'The existing parent account has been linked to the student successfully.',
                 'data' => [
-                    'id' => $existing->id,
+                    'id' => IdHasher::encode($existing->id),
                     'name' => $existing->name,
                     'email' => $existing->email,
                     'phone' => $existing->phone,
                     'role' => $existing->role,
-                    'mustChangePassword' =>
-                        (bool) $existing->must_change_password,
+                    'mustChangePassword' => (bool) $existing->must_change_password,
                     'existingAccount' => true,
                     'emailSent' => false,
                     'accountCreated' => false,
                     'student' => [
-                        'id' => $student->id,
+                        'id' => IdHasher::encode($student->id),
                         'lrn' => $student->student_id,
                         'name' => trim(
-                            $student->first_name . ' ' .
+                            $student->first_name.' '.
                             (
                                 $student->middle_name
-                                    ? $student->middle_name . ' '
+                                    ? $student->middle_name.' '
                                     : ''
-                            ) .
+                            ).
                             $student->last_name
                         ),
                     ],
@@ -387,7 +502,7 @@ class GuidanceAccountController extends Controller
             'name' => trim($validated['name']),
             'email' => $email,
             'role' => 'parent',
-            'phone' => $validated['phone'] ?? null,
+            'phone' => $accountPhone,
         ]);
 
         $emailSent = $this->sendTemporaryPasswordEmail(
@@ -395,10 +510,9 @@ class GuidanceAccountController extends Controller
             $temporaryPassword
         );
 
-        if (!$emailSent) {
+        if (! $emailSent) {
             return response()->json([
-                'message' =>
-                    'We could not send the account details to the email address provided. Please check the email address and try again.',
+                'message' => 'We could not send the account details to the email address provided. Please check the email address and try again.',
                 'data' => [
                     'name' => $parentCandidate->name,
                     'email' => $parentCandidate->email,
@@ -407,15 +521,15 @@ class GuidanceAccountController extends Controller
                     'emailSent' => false,
                     'accountCreated' => false,
                     'student' => [
-                        'id' => $student->id,
+                        'id' => IdHasher::encode($student->id),
                         'lrn' => $student->student_id,
                         'name' => trim(
-                            $student->first_name . ' ' .
+                            $student->first_name.' '.
                             (
                                 $student->middle_name
-                                    ? $student->middle_name . ' '
+                                    ? $student->middle_name.' '
                                     : ''
-                            ) .
+                            ).
                             $student->last_name
                         ),
                     ],
@@ -427,7 +541,8 @@ class GuidanceAccountController extends Controller
             $validated,
             $email,
             $temporaryPassword,
-            $student
+            $student,
+            $accountPhone
         ) {
             $parent = User::create([
                 'name' => trim($validated['name']),
@@ -435,7 +550,7 @@ class GuidanceAccountController extends Controller
                 'password' => Hash::make($temporaryPassword),
                 'must_change_password' => true,
                 'role' => 'parent',
-                'phone' => $validated['phone'] ?? null,
+                'phone' => $accountPhone,
             ]);
 
             DB::table('parent_students')->insert([
@@ -449,10 +564,9 @@ class GuidanceAccountController extends Controller
         });
 
         return response()->json([
-            'message' =>
-                'Parent account created successfully. The account details have been sent to the email address provided.',
+            'message' => 'Parent account created successfully. The account details have been sent to the email address provided.',
             'data' => [
-                'id' => $parent->id,
+                'id' => IdHasher::encode($parent->id),
                 'name' => $parent->name,
                 'email' => $parent->email,
                 'phone' => $parent->phone,
@@ -462,15 +576,15 @@ class GuidanceAccountController extends Controller
                 'emailSent' => true,
                 'accountCreated' => true,
                 'student' => [
-                    'id' => $student->id,
+                    'id' => IdHasher::encode($student->id),
                     'lrn' => $student->student_id,
                     'name' => trim(
-                        $student->first_name . ' ' .
+                        $student->first_name.' '.
                         (
                             $student->middle_name
-                                ? $student->middle_name . ' '
+                                ? $student->middle_name.' '
                                 : ''
-                        ) .
+                        ).
                         $student->last_name
                     ),
                 ],
@@ -480,63 +594,104 @@ class GuidanceAccountController extends Controller
 
     public function resendParentCredentials(
         Request $request,
-        int $id
+        string $parent
     ): JsonResponse {
         if ($response = $this->authorizeGuidance($request)) {
             return $response;
         }
 
-        $validated = $request->validate([
-            'email' => ['required', 'email', 'max:255'],
-            'student_lrn' => ['required', 'string', 'max:255'],
-        ]);
+        return $this->updateAccountCredentials($request, $parent, true);
+    }
 
-        $parent = User::where('id', $id)
-            ->where('role', 'parent')
-            ->first();
+    public function resendManagedAccountCredentials(
+        Request $request,
+        string $account
+    ): JsonResponse {
+        if ($response = $this->authorizeAccountManagement($request)) {
+            return $response;
+        }
 
-        if (!$parent) {
+        return $this->updateAccountCredentials($request, $account, false);
+    }
+
+    private function updateAccountCredentials(
+        Request $request,
+        string $accountIdentifier,
+        bool $parentOnly
+    ): JsonResponse {
+        $accountId = IdHasher::decode($accountIdentifier);
+
+        if (
+            $accountId === null &&
+            (app()->environment('testing') || ! config('app.strict_hashed_ids', true)) &&
+            is_numeric($accountIdentifier)
+        ) {
+            $accountId = (int) $accountIdentifier;
+        }
+
+        if (! $accountId) {
             return response()->json([
-                'message' =>
-                    'The parent account could not be found.',
+                'message' => 'The account could not be found.',
             ], 404);
         }
 
-        $email = $this->normalizeEmail($validated['email']);
-        $lrn = trim($validated['student_lrn']);
+        $account = User::find($accountId);
+        $allowedRoles = $parentOnly
+            ? ['parent']
+            : ['parent', 'teacher', 'guidance_assistant'];
 
-        $student = Student::where('student_id', $lrn)->first();
-
-        if (!$student) {
+        if (! $account || ! in_array($account->role, $allowedRoles, true)) {
             return response()->json([
-                'message' =>
-                    'Student LRN was not found. Please check the LRN and try again.',
-            ], 422);
+                'message' => 'The account could not be found.',
+            ], 404);
         }
 
-        $isLinked = DB::table('parent_students')
-            ->where('parent_id', $parent->id)
-            ->where('student_id', $student->id)
-            ->exists();
+        $rules = [
+            'email' => ['required', 'email', 'max:255'],
+        ];
 
-        if (!$isLinked) {
-            return response()->json([
-                'message' =>
-                    'This parent is not linked to the student with the provided LRN.',
-            ], 422);
+        if ($account->role === 'parent') {
+            $rules['student_lrn'] = ['required', 'string', 'max:255'];
+        }
+
+        $validated = $request->validate($rules);
+        $email = $this->normalizeEmail($validated['email']);
+        $student = null;
+
+        if ($account->role === 'parent') {
+            $student = Student::where(
+                'student_id',
+                trim($validated['student_lrn'])
+            )->first();
+
+            if (! $student) {
+                return response()->json([
+                    'message' => 'Student LRN was not found. Please check the LRN and try again.',
+                ], 422);
+            }
+
+            $isLinked = DB::table('parent_students')
+                ->where('parent_id', $account->id)
+                ->where('student_id', $student->id)
+                ->exists();
+
+            if (! $isLinked) {
+                return response()->json([
+                    'message' => 'This parent is not linked to the student with the provided LRN.',
+                ], 422);
+            }
         }
 
         $existing = User::whereRaw(
             'LOWER(email) = ?',
             [$email]
         )
-            ->where('id', '!=', $parent->id)
+            ->where('id', '!=', $account->id)
             ->first();
 
         if ($existing) {
             return response()->json([
-                'message' =>
-                    'This email address is already being used by another account. Please use a different email address.',
+                'message' => 'This email address is already being used by another account. Please use a different email address.',
             ], 409);
         }
 
@@ -547,10 +702,10 @@ class GuidanceAccountController extends Controller
          * The existing account is changed only after the send succeeds.
          */
         $emailCandidate = new User([
-            'name' => $parent->name,
+            'name' => $account->name,
             'email' => $email,
-            'role' => 'parent',
-            'phone' => $parent->phone,
+            'role' => $account->role,
+            'phone' => $account->phone,
         ]);
 
         $emailSent = $this->sendTemporaryPasswordEmail(
@@ -558,64 +713,54 @@ class GuidanceAccountController extends Controller
             $temporaryPassword
         );
 
-        if (!$emailSent) {
+        if (! $emailSent) {
             return response()->json([
-                'message' =>
-                    'We could not send the account details to this email address. Please check the email address and try again.',
+                'message' => 'We could not send the account details to this email address. Please check the email address and try again.',
                 'data' => [
-                    'id' => $parent->id,
-                    'name' => $parent->name,
-                    'email' => $parent->email,
+                    'id' => IdHasher::encode($account->id),
+                    'name' => $account->name,
+                    'email' => $account->email,
                     'emailSent' => false,
                     'accountUpdated' => false,
-                    'student' => [
-                        'id' => $student->id,
-                        'lrn' => $student->student_id,
-                        'name' => trim(
-                            $student->first_name . ' ' .
-                            (
-                                $student->middle_name
-                                    ? $student->middle_name . ' '
-                                    : ''
-                            ) .
-                            $student->last_name
-                        ),
-                    ],
                 ],
             ], 422);
         }
 
-        $parent->email = $email;
-        $parent->password = Hash::make($temporaryPassword);
-        $parent->must_change_password = true;
-        $parent->save();
+        $account->email = $email;
+        $account->password = Hash::make($temporaryPassword);
+        $account->must_change_password = true;
+        $account->save();
+
+        $responseData = [
+            'id' => IdHasher::encode($account->id),
+            'name' => $account->name,
+            'email' => $account->email,
+            'phone' => $account->phone,
+            'role' => $account->role,
+            'mustChangePassword' => true,
+            'emailSent' => true,
+            'accountUpdated' => true,
+        ];
+
+        if ($student) {
+            $responseData['student'] = [
+                'id' => IdHasher::encode($student->id),
+                'lrn' => $student->student_id,
+                'name' => trim(
+                    $student->first_name.' '.
+                    (
+                        $student->middle_name
+                            ? $student->middle_name.' '
+                            : ''
+                    ).
+                    $student->last_name
+                ),
+            ];
+        }
 
         return response()->json([
-            'message' =>
-                'The email address was updated and the new account details were sent successfully.',
-            'data' => [
-                'id' => $parent->id,
-                'name' => $parent->name,
-                'email' => $parent->email,
-                'phone' => $parent->phone,
-                'role' => $parent->role,
-                'mustChangePassword' => true,
-                'emailSent' => true,
-                'accountUpdated' => true,
-                'student' => [
-                    'id' => $student->id,
-                    'lrn' => $student->student_id,
-                    'name' => trim(
-                        $student->first_name . ' ' .
-                        (
-                            $student->middle_name
-                                ? $student->middle_name . ' '
-                                : ''
-                        ) .
-                        $student->last_name
-                    ),
-                ],
-            ],
+            'message' => 'The email address was updated and the new account details were sent successfully.',
+            'data' => $responseData,
         ]);
     }
 
@@ -638,8 +783,7 @@ class GuidanceAccountController extends Controller
 
         if (empty($rows)) {
             return response()->json([
-                'message' =>
-                    'The uploaded file is empty or invalid.',
+                'message' => 'The uploaded file is empty or invalid.',
             ], 422);
         }
 
@@ -653,25 +797,47 @@ class GuidanceAccountController extends Controller
             $email = $this->normalizeEmail($row['email'] ?? '');
             $phone = trim($row['phone'] ?? '');
 
-            if (!$name || !$email) {
+            if (! $name || ! $email) {
                 $invalid[] = [
                     'row' => $line,
                     'name' => $name,
                     'email' => $email,
-                    'reason' =>
-                        'Name and email are required.',
+                    'reason' => 'Name and email are required.',
                 ];
+
                 continue;
             }
 
-            if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
+            if (! $this->hasValidAccountName($name)) {
                 $invalid[] = [
                     'row' => $line,
                     'name' => $name,
                     'email' => $email,
-                    'reason' =>
-                        'The email address format is invalid.',
+                    'reason' => 'The name must be 40 characters or fewer and contain letters only, with spaces or common name punctuation.',
                 ];
+
+                continue;
+            }
+
+            if (! $this->hasValidOptionalPhone($phone)) {
+                $invalid[] = [
+                    'row' => $line,
+                    'name' => $name,
+                    'email' => $email,
+                    'reason' => 'The contact number must contain exactly 11 digits.',
+                ];
+
+                continue;
+            }
+
+            if (! filter_var($email, FILTER_VALIDATE_EMAIL)) {
+                $invalid[] = [
+                    'row' => $line,
+                    'name' => $name,
+                    'email' => $email,
+                    'reason' => 'The email address format is invalid.',
+                ];
+
                 continue;
             }
 
@@ -680,9 +846,9 @@ class GuidanceAccountController extends Controller
                     'row' => $line,
                     'name' => $name,
                     'email' => $email,
-                    'reason' =>
-                        'This email address appears more than once in the uploaded file.',
+                    'reason' => 'This email address appears more than once in the uploaded file.',
                 ];
+
                 continue;
             }
 
@@ -698,9 +864,9 @@ class GuidanceAccountController extends Controller
                     'row' => $line,
                     'name' => $name,
                     'email' => $email,
-                    'reason' =>
-                        'This email address is already registered.',
+                    'reason' => 'This email address is already registered.',
                 ];
+
                 continue;
             }
 
@@ -731,15 +897,14 @@ class GuidanceAccountController extends Controller
                 $temporaryPassword
             );
 
-            if (!$emailSent) {
+            if (! $emailSent) {
                 $emailFailed++;
 
                 $invalid[] = [
                     'row' => $item['row'],
                     'name' => $item['name'],
                     'email' => $item['email'],
-                    'reason' =>
-                        'The account details could not be sent to this email address. Please check the email address.',
+                    'reason' => 'The account details could not be sent to this email address. Please check the email address.',
                     'emailSent' => false,
                 ];
 
@@ -756,7 +921,7 @@ class GuidanceAccountController extends Controller
             ]);
 
             $created[] = [
-                'id' => $teacher->id,
+                'id' => IdHasher::encode($teacher->id),
                 'name' => $teacher->name,
                 'email' => $teacher->email,
                 'phone' => $teacher->phone,
@@ -765,8 +930,7 @@ class GuidanceAccountController extends Controller
         }
 
         return response()->json([
-            'message' =>
-                'Bulk teacher account processing completed.',
+            'message' => 'Bulk teacher account processing completed.',
             'summary' => [
                 'uploaded' => count($rows),
                 'created' => count($created),
@@ -798,8 +962,7 @@ class GuidanceAccountController extends Controller
 
         if (empty($rows)) {
             return response()->json([
-                'message' =>
-                    'The uploaded file is empty or invalid.',
+                'message' => 'The uploaded file is empty or invalid.',
             ], 422);
         }
 
@@ -815,27 +978,51 @@ class GuidanceAccountController extends Controller
             $phone = trim($row['phone'] ?? '');
             $lrn = trim($row['student_lrn'] ?? '');
 
-            if (!$name || !$email || !$lrn) {
+            if (! $name || ! $email || ! $lrn) {
                 $invalid[] = [
                     'row' => $line,
                     'name' => $name,
                     'email' => $email,
                     'student_lrn' => $lrn,
-                    'reason' =>
-                        'Name, email, and student LRN are required.',
+                    'reason' => 'Name, email, and student LRN are required.',
                 ];
+
                 continue;
             }
 
-            if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
+            if (! $this->hasValidAccountName($name)) {
                 $invalid[] = [
                     'row' => $line,
                     'name' => $name,
                     'email' => $email,
                     'student_lrn' => $lrn,
-                    'reason' =>
-                        'The email address format is invalid.',
+                    'reason' => 'The name must be 40 characters or fewer and contain letters only, with spaces or common name punctuation.',
                 ];
+
+                continue;
+            }
+
+            if (! $this->hasValidOptionalPhone($phone)) {
+                $invalid[] = [
+                    'row' => $line,
+                    'name' => $name,
+                    'email' => $email,
+                    'student_lrn' => $lrn,
+                    'reason' => 'The contact number must contain exactly 11 digits.',
+                ];
+
+                continue;
+            }
+
+            if (! filter_var($email, FILTER_VALIDATE_EMAIL)) {
+                $invalid[] = [
+                    'row' => $line,
+                    'name' => $name,
+                    'email' => $email,
+                    'student_lrn' => $lrn,
+                    'reason' => 'The email address format is invalid.',
+                ];
+
                 continue;
             }
 
@@ -844,15 +1031,15 @@ class GuidanceAccountController extends Controller
                 $lrn
             )->first();
 
-            if (!$student) {
+            if (! $student) {
                 $invalid[] = [
                     'row' => $line,
                     'name' => $name,
                     'email' => $email,
                     'student_lrn' => $lrn,
-                    'reason' =>
-                        'Student LRN was not found.',
+                    'reason' => 'Student LRN was not found.',
                 ];
+
                 continue;
             }
 
@@ -861,20 +1048,24 @@ class GuidanceAccountController extends Controller
                 $student->id
             )->first();
 
-            if (!$parentInformation) {
+            if (! $parentInformation) {
                 $invalid[] = [
                     'row' => $line,
                     'name' => $name,
                     'email' => $email,
                     'student_lrn' => $lrn,
-                    'reason' =>
-                        'Parent information is not available for this student. Please ask the teacher to register the parent information first.',
+                    'reason' => 'Parent information is not available for this student. Please ask the teacher to register the parent information first.',
                 ];
+
                 continue;
             }
 
+            $accountPhone = $phone ?: $this->sf1ContactForAccount(
+                $parentInformation->parent_contact
+            );
+
             $relationshipKey =
-                $email . '|' . $student->id;
+                $email.'|'.$student->id;
 
             if (isset($seenRelationships[$relationshipKey])) {
                 $invalid[] = [
@@ -882,9 +1073,9 @@ class GuidanceAccountController extends Controller
                     'name' => $name,
                     'email' => $email,
                     'student_lrn' => $lrn,
-                    'reason' =>
-                        'This parent-student relationship appears more than once in the uploaded file.',
+                    'reason' => 'This parent-student relationship appears more than once in the uploaded file.',
                 ];
+
                 continue;
             }
 
@@ -904,9 +1095,9 @@ class GuidanceAccountController extends Controller
                     'name' => $name,
                     'email' => $email,
                     'student_lrn' => $lrn,
-                    'reason' =>
-                        'This email address is already being used for another type of account.',
+                    'reason' => 'This email address is already being used for another type of account.',
                 ];
+
                 continue;
             }
 
@@ -930,9 +1121,9 @@ class GuidanceAccountController extends Controller
                         'name' => $name,
                         'email' => $email,
                         'student_lrn' => $lrn,
-                        'reason' =>
-                            'This parent is already linked to this student.',
+                        'reason' => 'This parent is already linked to this student.',
                     ];
+
                     continue;
                 }
 
@@ -941,15 +1132,16 @@ class GuidanceAccountController extends Controller
                     'parentId' => $existing->id,
                     'name' => $existing->name,
                     'email' => $existing->email,
+                    'phone' => $accountPhone,
                     'studentId' => $student->id,
                     'studentLrn' => $student->student_id,
                     'studentName' => trim(
-                        $student->first_name . ' ' .
+                        $student->first_name.' '.
                         (
                             $student->middle_name
-                                ? $student->middle_name . ' '
+                                ? $student->middle_name.' '
                                 : ''
-                        ) .
+                        ).
                         $student->last_name
                     ),
                 ];
@@ -961,16 +1153,16 @@ class GuidanceAccountController extends Controller
                 'row' => $line,
                 'name' => $name,
                 'email' => $email,
-                'phone' => $phone ?: null,
+                'phone' => $accountPhone,
                 'studentId' => $student->id,
                 'studentLrn' => $student->student_id,
                 'studentName' => trim(
-                    $student->first_name . ' ' .
+                    $student->first_name.' '.
                     (
                         $student->middle_name
-                            ? $student->middle_name . ' '
+                            ? $student->middle_name.' '
                             : ''
-                    ) .
+                    ).
                     $student->last_name
                 ),
             ];
@@ -1008,7 +1200,7 @@ class GuidanceAccountController extends Controller
                 $temporaryPassword
             );
 
-            if (!$emailSent) {
+            if (! $emailSent) {
                 $emailFailed++;
 
                 foreach ($items as $item) {
@@ -1016,10 +1208,8 @@ class GuidanceAccountController extends Controller
                         'row' => $item['row'],
                         'name' => $item['name'],
                         'email' => $item['email'],
-                        'student_lrn' =>
-                            $item['studentLrn'],
-                        'reason' =>
-                            'The account details could not be sent to this email address. Please check the email address.',
+                        'student_lrn' => $item['studentLrn'],
+                        'reason' => 'The account details could not be sent to this email address. Please check the email address.',
                         'emailSent' => false,
                     ];
                 }
@@ -1036,8 +1226,7 @@ class GuidanceAccountController extends Controller
                 $parent = User::create([
                     'name' => $first['name'],
                     'email' => $email,
-                    'password' =>
-                        Hash::make($temporaryPassword),
+                    'password' => Hash::make($temporaryPassword),
                     'must_change_password' => true,
                     'role' => 'parent',
                     'phone' => $first['phone'],
@@ -1056,7 +1245,7 @@ class GuidanceAccountController extends Controller
             });
 
             $created[] = [
-                'id' => $parent->id,
+                'id' => IdHasher::encode($parent->id),
                 'name' => $parent->name,
                 'email' => $parent->email,
                 'phone' => $parent->phone,
@@ -1075,6 +1264,16 @@ class GuidanceAccountController extends Controller
 
         foreach ($existingParents as $item) {
             DB::transaction(function () use ($item) {
+                if ($item['phone']) {
+                    User::query()
+                        ->whereKey($item['parentId'])
+                        ->where(function ($query) {
+                            $query->whereNull('phone')
+                                ->orWhere('phone', '');
+                        })
+                        ->update(['phone' => $item['phone']]);
+                }
+
                 DB::table('parent_students')->insert([
                     'parent_id' => $item['parentId'],
                     'student_id' => $item['studentId'],
@@ -1083,17 +1282,23 @@ class GuidanceAccountController extends Controller
                 ]);
             });
 
-            $linkedExisting[] = $item;
+            $linkedExisting[] = [
+                'row' => $item['row'],
+                'parentId' => IdHasher::encode($item['parentId']),
+                'name' => $item['name'],
+                'email' => $item['email'],
+                'studentId' => IdHasher::encode($item['studentId']),
+                'studentLrn' => $item['studentLrn'],
+                'studentName' => $item['studentName'],
+            ];
         }
 
         return response()->json([
-            'message' =>
-                'Bulk parent account processing completed.',
+            'message' => 'Bulk parent account processing completed.',
             'summary' => [
                 'uploaded' => count($rows),
                 'newAccounts' => count($created),
-                'existingParentsLinked' =>
-                    count($linkedExisting),
+                'existingParentsLinked' => count($linkedExisting),
                 'invalid' => count($invalid),
                 'emailSent' => count($created),
                 'emailFailed' => $emailFailed,
@@ -1111,13 +1316,13 @@ class GuidanceAccountController extends Controller
             'r'
         );
 
-        if (!$handle) {
+        if (! $handle) {
             return [];
         }
 
         $headers = fgetcsv($handle);
 
-        if (!$headers) {
+        if (! $headers) {
             fclose($handle);
 
             return [];
@@ -1148,10 +1353,9 @@ class GuidanceAccountController extends Controller
                 count(
                     array_filter(
                         $data,
-                        fn ($value) =>
-                            trim(
-                                (string) $value
-                            ) !== ''
+                        fn ($value) => trim(
+                            (string) $value
+                        ) !== ''
                     )
                 ) === 0
             ) {
@@ -1175,5 +1379,286 @@ class GuidanceAccountController extends Controller
         fclose($handle);
 
         return $rows;
+    }
+
+    public function createGuidance(Request $request): JsonResponse
+    {
+        if ($response = $this->authorizeGuidance($request)) {
+            return $response;
+        }
+
+        $validated = $request->validate([
+            'name' => ['required', 'string', 'max:40', 'regex:'.self::ACCOUNT_NAME_PATTERN],
+            'email' => ['required', 'email', 'max:255'],
+            'phone' => ['nullable', 'string', 'regex:/^[0-9]{11}$/'],
+            'role' => ['nullable', 'string', Rule::in(['guidance', 'guidance_assistant'])],
+        ]);
+
+        $role = $validated['role'] ?? 'guidance_assistant';
+        $email = $this->normalizeEmail($validated['email']);
+
+        $existing = User::whereRaw(
+            'LOWER(email) = ?',
+            [$email]
+        )->first();
+
+        if ($existing) {
+            return response()->json([
+                'message' => 'This email is already registered. A duplicate guidance account cannot be created.',
+                'existingRole' => $existing->role,
+            ], 409);
+        }
+
+        $temporaryPassword = $this->generateTemporaryPassword();
+
+        $candidate = new User([
+            'name' => trim($validated['name']),
+            'email' => $email,
+            'role' => $role,
+            'phone' => $validated['phone'] ?? null,
+        ]);
+
+        $emailSent = $this->sendTemporaryPasswordEmail(
+            $candidate,
+            $temporaryPassword
+        );
+
+        if (! $emailSent) {
+            return response()->json([
+                'message' => 'We could not send the account details to the email address provided. Please check the email address and try again.',
+                'data' => [
+                    'name' => $candidate->name,
+                    'email' => $candidate->email,
+                    'phone' => $candidate->phone,
+                    'role' => $role,
+                    'emailSent' => false,
+                    'accountCreated' => false,
+                ],
+            ], 422);
+        }
+
+        $guidanceUser = DB::transaction(function () use (
+            $validated,
+            $email,
+            $temporaryPassword,
+            $role
+        ) {
+            return User::create([
+                'name' => trim($validated['name']),
+                'email' => $email,
+                'password' => Hash::make($temporaryPassword),
+                'must_change_password' => true,
+                'role' => $role,
+                'phone' => $validated['phone'] ?? null,
+            ]);
+        });
+
+        $roleLabel = $role === 'guidance' ? 'Guidance Counselor (Head)' : 'Guidance Assistant';
+
+        return response()->json([
+            'message' => "{$roleLabel} account created successfully. The account details have been sent to the email address provided.",
+            'data' => [
+                'id' => IdHasher::encode($guidanceUser->id),
+                'name' => $guidanceUser->name,
+                'email' => $guidanceUser->email,
+                'phone' => $guidanceUser->phone,
+                'role' => $guidanceUser->role,
+                'mustChangePassword' => true,
+                'emailSent' => true,
+                'accountCreated' => true,
+            ],
+        ], 201);
+    }
+
+    public function bulkGuidance(Request $request): JsonResponse
+    {
+        if ($response = $this->authorizeGuidance($request)) {
+            return $response;
+        }
+
+        $request->validate([
+            'file' => [
+                'required',
+                'file',
+                'mimes:csv,txt',
+                'max:5120',
+            ],
+            'default_role' => [
+                'nullable',
+                'string',
+                Rule::in(['guidance', 'guidance_assistant']),
+            ],
+        ]);
+
+        $defaultRole = $request->input('default_role', 'guidance_assistant');
+        $rows = $this->readCsv($request->file('file'));
+
+        if (empty($rows)) {
+            return response()->json([
+                'message' => 'The uploaded file is empty or invalid.',
+            ], 422);
+        }
+
+        $invalid = [];
+        $valid = [];
+        $seenEmails = [];
+
+        foreach ($rows as $index => $row) {
+            $line = $index + 2;
+            $name = trim($row['name'] ?? '');
+            $email = $this->normalizeEmail($row['email'] ?? '');
+            $phone = trim($row['phone'] ?? '');
+            $rowRole = strtolower(trim($row['role'] ?? ''));
+
+            $targetRole = in_array($rowRole, ['guidance', 'guidance_assistant'], true)
+                ? $rowRole
+                : $defaultRole;
+
+            if (! $name || ! $email) {
+                $invalid[] = [
+                    'row' => $line,
+                    'name' => $name,
+                    'email' => $email,
+                    'reason' => 'Name and email are required.',
+                ];
+
+                continue;
+            }
+
+            if (! $this->hasValidAccountName($name)) {
+                $invalid[] = [
+                    'row' => $line,
+                    'name' => $name,
+                    'email' => $email,
+                    'reason' => 'The name must be 40 characters or fewer and contain letters only, with spaces or common name punctuation.',
+                ];
+
+                continue;
+            }
+
+            if (! $this->hasValidOptionalPhone($phone)) {
+                $invalid[] = [
+                    'row' => $line,
+                    'name' => $name,
+                    'email' => $email,
+                    'reason' => 'The contact number must contain exactly 11 digits.',
+                ];
+
+                continue;
+            }
+
+            if (! filter_var($email, FILTER_VALIDATE_EMAIL)) {
+                $invalid[] = [
+                    'row' => $line,
+                    'name' => $name,
+                    'email' => $email,
+                    'reason' => 'The email address format is invalid.',
+                ];
+
+                continue;
+            }
+
+            if (isset($seenEmails[$email])) {
+                $invalid[] = [
+                    'row' => $line,
+                    'name' => $name,
+                    'email' => $email,
+                    'reason' => 'This email address appears more than once in the uploaded file.',
+                ];
+
+                continue;
+            }
+
+            $seenEmails[$email] = true;
+
+            $existing = User::whereRaw(
+                'LOWER(email) = ?',
+                [$email]
+            )->first();
+
+            if ($existing) {
+                $invalid[] = [
+                    'row' => $line,
+                    'name' => $name,
+                    'email' => $email,
+                    'reason' => 'This email address is already registered.',
+                ];
+
+                continue;
+            }
+
+            $valid[] = [
+                'row' => $line,
+                'name' => $name,
+                'email' => $email,
+                'phone' => $phone ?: null,
+                'role' => $targetRole,
+            ];
+        }
+
+        $created = [];
+        $emailFailed = 0;
+
+        foreach ($valid as $item) {
+            $temporaryPassword =
+                $this->generateTemporaryPassword();
+
+            $candidate = new User([
+                'name' => $item['name'],
+                'email' => $item['email'],
+                'role' => $item['role'],
+                'phone' => $item['phone'],
+            ]);
+
+            $emailSent = $this->sendTemporaryPasswordEmail(
+                $candidate,
+                $temporaryPassword
+            );
+
+            if (! $emailSent) {
+                $emailFailed++;
+
+                $invalid[] = [
+                    'row' => $item['row'],
+                    'name' => $item['name'],
+                    'email' => $item['email'],
+                    'reason' => 'The account details could not be sent to this email address. Please check the email address.',
+                    'emailSent' => false,
+                ];
+
+                continue;
+            }
+
+            $guidanceUser = User::create([
+                'name' => $item['name'],
+                'email' => $item['email'],
+                'password' => Hash::make($temporaryPassword),
+                'must_change_password' => true,
+                'role' => $item['role'],
+                'phone' => $item['phone'],
+            ]);
+
+            $created[] = [
+                'id' => IdHasher::encode($guidanceUser->id),
+                'name' => $guidanceUser->name,
+                'email' => $guidanceUser->email,
+                'phone' => $guidanceUser->phone,
+                'role' => $guidanceUser->role,
+                'emailSent' => true,
+            ];
+        }
+
+        return response()->json([
+            'message' => 'Bulk guidance account processing completed.',
+            'summary' => [
+                'uploaded' => count($rows),
+                'created' => count($created),
+                'invalid' => count($invalid),
+                'emailSent' => count($created),
+                'emailFailed' => $emailFailed,
+            ],
+            'created' => $created,
+            'invalid' => $invalid,
+        ], 201);
     }
 }

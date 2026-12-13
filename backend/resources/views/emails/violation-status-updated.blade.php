@@ -8,7 +8,7 @@
         content="width=device-width, initial-scale=1.0"
     >
 
-    <title>VIOLA Violation Update</title>
+    <title>VIOLA {{ $emailTitle ?? 'Violation Update' }}</title>
 </head>
 
 <body
@@ -140,7 +140,7 @@
                     letter-spacing: 0.5px;
                 "
             >
-                Violation Report Update
+                {{ $emailLabel ?? 'Violation Report Update' }}
             </p>
 
             <h2
@@ -152,7 +152,7 @@
                     color: #111827;
                 "
             >
-                {{ $statusLabel }}
+                {{ $emailTitle ?? $statusLabel }}
             </h2>
 
 
@@ -165,11 +165,7 @@
                     font-size: 15px;
                 "
             >
-                The violation report for
-                <strong style="color: #111827;">
-                    {{ $studentName }}
-                </strong>
-                has been updated by the Guidance Office.
+                {{ $introMessage ?? 'The violation report for '.$studentName.' has been updated by the Guidance Office.' }}
             </p>
 
 
@@ -239,6 +235,30 @@
                             {{ $violationName }}
                         </p>
 
+                        @foreach (($additionalDetails ?? []) as $detailLabel => $detailValue)
+                            <p
+                                style="
+                                    margin: 0 0 8px 0;
+                                    color: #6b7280;
+                                    font-size: 13px;
+                                "
+                            >
+                                {{ $detailLabel }}
+                            </p>
+
+                            <p
+                                style="
+                                    margin: 0 0 16px 0;
+                                    color: #111827;
+                                    font-size: 15px;
+                                    font-weight: bold;
+                                    white-space: pre-line;
+                                    overflow-wrap: anywhere;
+                                "
+                            >
+                                {{ $detailValue }}
+                            </p>
+                        @endforeach
 
                         <p
                             style="

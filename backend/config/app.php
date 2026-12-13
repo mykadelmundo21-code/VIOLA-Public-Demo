@@ -65,7 +65,19 @@ return [
     |
     */
 
-    'timezone' => 'UTC',
+    'timezone' => 'Asia/Manila',
+
+    /*
+    |--------------------------------------------------------------------------
+    | Active Academic / School Year
+    |--------------------------------------------------------------------------
+    |
+    | Defines the active school year (e.g. '2026-2027'). If null, the system
+    | dynamically calculates it based on the current date and timezone.
+    |
+    */
+
+    'current_school_year' => env('CURRENT_SCHOOL_YEAR'),
 
     /*
     |--------------------------------------------------------------------------

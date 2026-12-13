@@ -10,6 +10,7 @@ class Intervention extends Model
 {
     protected $fillable = [
         'student_id',
+        'enrollment_id',
         'violation_id',
         'recorded_by',
         'intervention_type',
@@ -32,6 +33,11 @@ class Intervention extends Model
     public function student(): BelongsTo
     {
         return $this->belongsTo(Student::class);
+    }
+
+    public function enrollment(): BelongsTo
+    {
+        return $this->belongsTo(StudentEnrollment::class);
     }
 
     public function violation(): BelongsTo

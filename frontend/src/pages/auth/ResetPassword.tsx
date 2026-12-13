@@ -1,7 +1,16 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import {
+  Link,
+  useNavigate,
+  useSearchParams,
+} from "react-router-dom";
+import BrandIdentity from "../../components/BrandIdentity";
 
-const API_URL = import.meta.env.VITE_API_URL || "http://127.0.0.1:8000/api";
+import { API_URL } from "../../config/api";
+import {
+  PASSWORD_PATTERN,
+  PASSWORD_VALIDATION_MESSAGE,
+} from "../../utils/nameValidation";
 
 export default function ResetPassword() {
   const navigate = useNavigate();
@@ -14,7 +23,11 @@ export default function ResetPassword() {
 
   const [password, setPassword] = useState("");
 
-  const [confirmPassword, setConfirmPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] =
+    useState("");
+
+  const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
 
   const [loading, setLoading] = useState(false);
 
@@ -23,31 +36,37 @@ export default function ResetPassword() {
   const [success, setSuccess] = useState("");
 
   useEffect(() => {
-    const emailFromUrl = searchParams.get("email") || "";
+    const emailFromUrl =
+      searchParams.get("email") || "";
 
     setEmail(emailFromUrl);
   }, [searchParams]);
 
-  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (
+    event: FormEvent<HTMLFormElement>,
+  ) => {
     event.preventDefault();
 
     setError("");
     setSuccess("");
 
     if (code.length !== 6) {
-      setError("Please enter the 6-digit verification code.");
+      setError(
+        "Please enter the 6-digit verification code.",
+      );
 
       return;
     }
 
-    if (password.length < 8) {
-      setError("Password must contain at least 8 characters.");
-
+    if (!PASSWORD_PATTERN.test(password)) {
+      setError(PASSWORD_VALIDATION_MESSAGE);
       return;
     }
 
     if (password !== confirmPassword) {
-      setError("The passwords do not match.");
+      setError(
+        "The passwords do not match.",
+      );
 
       return;
     }
@@ -55,37 +74,53 @@ export default function ResetPassword() {
     setLoading(true);
 
     try {
-      const response = await fetch(`${API_URL}/reset-password`, {
-        method: "POST",
+      const response = await fetch(
+        `${API_URL}/reset-password`,
+        {
+          method: "POST",
 
-        headers: {
-          Accept: "application/json",
-          "Content-Type": "application/json",
+          headers: {
+            Accept: "application/json",
+            "Content-Type": "application/json",
+          },
+
+          body: JSON.stringify({
+            email: email.trim(),
+            code,
+            password,
+            password_confirmation:
+              confirmPassword,
+          }),
         },
-
-        body: JSON.stringify({
-          email: email.trim(),
-          code,
-          password,
-          password_confirmation: confirmPassword,
-        }),
-      });
+      );
 
       const data = await response.json();
 
       if (!response.ok) {
-        if (response.status === 422 && data.errors) {
-          const firstError = Object.values(data.errors)[0] as string[];
+        if (
+          response.status === 422 &&
+          data.errors
+        ) {
+          const firstError = Object.values(
+            data.errors,
+          )[0] as string[];
 
           throw new Error(
-            firstError?.[0] || data.message || "Unable to reset password.",
+            firstError?.[0] ||
+              data.message ||
+              "Unable to reset password.",
           );
         }
 
-        throw new Error(data.message || "Unable to reset password.");
+        throw new Error(
+          data.message ||
+            "Unable to reset password.",
+        );
       }
 
-      setSuccess("Password reset successfully. Redirecting to login...");
+      setSuccess(
+        "Password reset successfully. Redirecting to login...",
+      );
 
       setTimeout(() => {
         navigate("/login", {
@@ -100,7 +135,9 @@ export default function ResetPassword() {
       } else if (err instanceof Error) {
         setError(err.message);
       } else {
-        setError("Something went wrong. Please try again.");
+        setError(
+          "Something went wrong. Please try again.",
+        );
       }
     } finally {
       setLoading(false);
@@ -108,16 +145,15 @@ export default function ResetPassword() {
   };
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-gray-100 px-4 py-10 dark:bg-gray-950">
-      <div className="w-full max-w-md rounded-2xl border border-gray-200 bg-white p-8 shadow-xl dark:border-gray-800 dark:bg-gray-900 md:p-10">
-        {/* Logo */}
-        <div className="mb-8 flex h-14 w-14 items-center justify-center rounded-xl bg-gray-800 text-2xl font-bold text-white">
-          <span className="text-red-500">V</span>
-        </div>
+    <div className="viola-app relative flex min-h-screen items-center justify-center overflow-hidden bg-[#f5f3ff] px-3 py-5 sm:px-6 sm:py-10 dark:bg-gray-950">
+      <div aria-hidden="true" className="pointer-events-none absolute -right-24 -top-28 h-80 w-80 rounded-full bg-violet-300/40 blur-3xl dark:bg-violet-700/20" />
+      <div className="relative w-full max-w-md rounded-[1.75rem] border border-white/70 bg-white p-6 shadow-[0_28px_100px_rgba(48,32,105,0.16)] sm:p-8 md:p-10 dark:border-gray-800 dark:bg-gray-900">
+
+        <BrandIdentity className="mb-8 text-gray-900 dark:text-white" />
 
         {/* Header */}
         <div className="mb-8">
-          <p className="text-sm font-semibold uppercase tracking-wider text-red-700">
+          <p className="text-sm font-semibold uppercase tracking-[0.16em] text-violet-700 dark:text-violet-300">
             Account Security
           </p>
 
@@ -126,8 +162,8 @@ export default function ResetPassword() {
           </h1>
 
           <p className="mt-3 text-sm leading-relaxed text-gray-500 dark:text-gray-400">
-            Enter the verification code sent to your email and create a new
-            password.
+            Enter the verification code sent to your email
+            and create a new password.
           </p>
         </div>
 
@@ -152,7 +188,10 @@ export default function ResetPassword() {
         )}
 
         {/* Form */}
-        <form onSubmit={handleSubmit} className="space-y-5">
+        <form
+          onSubmit={handleSubmit}
+          className="space-y-5"
+        >
           {/* Email */}
           <div>
             <label
@@ -167,11 +206,13 @@ export default function ResetPassword() {
               name="email"
               type="email"
               value={email}
-              onChange={(event) => setEmail(event.target.value)}
+              onChange={(event) =>
+                setEmail(event.target.value)
+              }
               placeholder="Enter your email"
               autoComplete="email"
               disabled={loading}
-              className="w-full rounded-lg border border-gray-300 bg-white px-4 py-3 text-sm text-gray-900 outline-none transition placeholder:text-gray-400 focus:border-red-600 focus:ring-2 focus:ring-red-100 disabled:cursor-not-allowed disabled:bg-gray-100 dark:border-gray-700 dark:bg-gray-800 dark:text-white dark:placeholder:text-gray-500"
+              className="w-full rounded-xl border border-gray-300 bg-white px-4 py-3 text-sm text-gray-900 outline-none transition placeholder:text-gray-400 focus:border-violet-600 focus:ring-2 focus:ring-violet-100 disabled:cursor-not-allowed disabled:bg-gray-100 dark:border-gray-700 dark:bg-gray-800 dark:text-white dark:placeholder:text-gray-500"
               required
             />
           </div>
@@ -193,12 +234,16 @@ export default function ResetPassword() {
               maxLength={6}
               value={code}
               onChange={(event) =>
-                setCode(event.target.value.replace(/\D/g, "").slice(0, 6))
+                setCode(
+                  event.target.value
+                    .replace(/\D/g, "")
+                    .slice(0, 6),
+                )
               }
               placeholder="Enter 6-digit code"
               autoComplete="one-time-code"
               disabled={loading}
-              className="w-full rounded-lg border border-gray-300 bg-white px-4 py-3 text-center text-lg font-bold tracking-[0.4em] text-gray-900 outline-none transition placeholder:text-gray-400 placeholder:tracking-normal focus:border-red-600 focus:ring-2 focus:ring-red-100 disabled:cursor-not-allowed disabled:bg-gray-100 dark:border-gray-700 dark:bg-gray-800 dark:text-white dark:placeholder:text-gray-500"
+              className="w-full rounded-xl border border-gray-300 bg-white px-4 py-3 text-center text-lg font-bold tracking-[0.4em] text-gray-900 outline-none transition placeholder:text-gray-400 placeholder:tracking-normal focus:border-violet-600 focus:ring-2 focus:ring-violet-100 disabled:cursor-not-allowed disabled:bg-gray-100 dark:border-gray-700 dark:bg-gray-800 dark:text-white dark:placeholder:text-gray-500"
               required
             />
           </div>
@@ -212,18 +257,42 @@ export default function ResetPassword() {
               New Password
             </label>
 
-            <input
-              id="password"
-              name="password"
-              type="password"
-              value={password}
-              onChange={(event) => setPassword(event.target.value)}
-              placeholder="Enter new password"
-              autoComplete="new-password"
-              disabled={loading}
-              className="w-full rounded-lg border border-gray-300 bg-white px-4 py-3 text-sm text-gray-900 outline-none transition placeholder:text-gray-400 focus:border-red-600 focus:ring-2 focus:ring-red-100 disabled:cursor-not-allowed disabled:bg-gray-100 dark:border-gray-700 dark:bg-gray-800 dark:text-white dark:placeholder:text-gray-500"
-              required
-            />
+            <div className="relative">
+              <input
+                id="password"
+                name="password"
+                type={showPassword ? "text" : "password"}
+                value={password}
+                onChange={(event) =>
+                  setPassword(event.target.value)
+                }
+                placeholder="Enter a strong new password"
+                autoComplete="new-password"
+                disabled={loading}
+                minLength={8}
+                pattern={PASSWORD_PATTERN.source}
+                title={PASSWORD_VALIDATION_MESSAGE}
+                className="w-full rounded-xl border border-gray-300 bg-white px-4 py-3 pr-11 text-sm text-gray-900 outline-none transition placeholder:text-gray-400 focus:border-violet-600 focus:ring-2 focus:ring-violet-100 disabled:cursor-not-allowed disabled:bg-gray-100 dark:border-gray-700 dark:bg-gray-800 dark:text-white dark:placeholder:text-gray-500"
+                required
+              />
+              <button
+                type="button"
+                onClick={() => setShowPassword(!showPassword)}
+                aria-label={showPassword ? "Hide password" : "Show password"}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 dark:text-gray-500 dark:hover:text-gray-300 focus:outline-none"
+              >
+                {showPassword ? (
+                  <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M3.98 8.223A10.477 10.477 0 001.934 12C3.226 16.338 7.244 19.5 12 19.5c.993 0 1.953-.138 2.863-.395M6.228 6.228A10.45 10.45 0 0112 4.5c4.756 0 8.773 3.162 10.065 7.498a10.523 10.523 0 01-4.293 5.774M6.228 6.228L3 3m3.228 3.228l3.65 3.65m7.894 7.894L21 21m-3.228-3.228l-3.65-3.65m0 0a3 3 0 10-4.243-4.243m4.242 4.242L9.88 9.88" />
+                  </svg>
+                ) : (
+                  <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M2.036 12.322a1.012 1.012 0 010-.639C3.423 7.51 7.36 4.5 12 4.5c4.638 0 8.573 3.007 9.963 7.178.07.207.07.431 0 .639C20.577 16.49 16.64 19.5 12 19.5c-4.638 0-8.573-3.007-9.963-7.178z" />
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+                  </svg>
+                )}
+              </button>
+            </div>
           </div>
 
           {/* Confirm Password */}
@@ -235,18 +304,42 @@ export default function ResetPassword() {
               Confirm Password
             </label>
 
-            <input
-              id="confirmPassword"
-              name="confirmPassword"
-              type="password"
-              value={confirmPassword}
-              onChange={(event) => setConfirmPassword(event.target.value)}
-              placeholder="Confirm your new password"
-              autoComplete="new-password"
-              disabled={loading}
-              className="w-full rounded-lg border border-gray-300 bg-white px-4 py-3 text-sm text-gray-900 outline-none transition placeholder:text-gray-400 focus:border-red-600 focus:ring-2 focus:ring-red-100 disabled:cursor-not-allowed disabled:bg-gray-100 dark:border-gray-700 dark:bg-gray-800 dark:text-white dark:placeholder:text-gray-500"
-              required
-            />
+            <div className="relative">
+              <input
+                id="confirmPassword"
+                name="confirmPassword"
+                type={showConfirmPassword ? "text" : "password"}
+                value={confirmPassword}
+                onChange={(event) =>
+                  setConfirmPassword(
+                    event.target.value,
+                  )
+                }
+                placeholder="Confirm your new password"
+                autoComplete="new-password"
+                disabled={loading}
+                className="w-full rounded-xl border border-gray-300 bg-white px-4 py-3 pr-11 text-sm text-gray-900 outline-none transition placeholder:text-gray-400 focus:border-violet-600 focus:ring-2 focus:ring-violet-100 disabled:cursor-not-allowed disabled:bg-gray-100 dark:border-gray-700 dark:bg-gray-800 dark:text-white dark:placeholder:text-gray-500"
+                required
+                minLength={8}
+              />
+              <button
+                type="button"
+                onClick={() => setShowConfirmPassword(!showConfirmPassword)}
+                aria-label={showConfirmPassword ? "Hide password" : "Show password"}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 dark:text-gray-500 dark:hover:text-gray-300 focus:outline-none"
+              >
+                {showConfirmPassword ? (
+                  <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M3.98 8.223A10.477 10.477 0 001.934 12C3.226 16.338 7.244 19.5 12 19.5c.993 0 1.953-.138 2.863-.395M6.228 6.228A10.45 10.45 0 0112 4.5c4.756 0 8.773 3.162 10.065 7.498a10.523 10.523 0 01-4.293 5.774M6.228 6.228L3 3m3.228 3.228l3.65 3.65m7.894 7.894L21 21m-3.228-3.228l-3.65-3.65m0 0a3 3 0 10-4.243-4.243m4.242 4.242L9.88 9.88" />
+                  </svg>
+                ) : (
+                  <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M2.036 12.322a1.012 1.012 0 010-.639C3.423 7.51 7.36 4.5 12 4.5c4.638 0 8.573 3.007 9.963 7.178.07.207.07.431 0 .639C20.577 16.49 16.64 19.5 12 19.5c-4.638 0-8.573-3.007-9.963-7.178z" />
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+                  </svg>
+                )}
+              </button>
+            </div>
           </div>
 
           {/* Password Requirements */}
@@ -257,7 +350,10 @@ export default function ResetPassword() {
 
             <ul className="mt-2 space-y-1 text-xs text-gray-500 dark:text-gray-400">
               <li>• Use at least 8 characters</li>
-              <li>• Avoid using easily guessed information</li>
+              <li>• Include a letter, a number, and a special character</li>
+              <li>
+                • Avoid using easily guessed information
+              </li>
             </ul>
           </div>
 
@@ -265,7 +361,7 @@ export default function ResetPassword() {
           <button
             type="submit"
             disabled={loading}
-            className="flex w-full items-center justify-center rounded-lg bg-red-700 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-red-800 focus:outline-none focus:ring-2 focus:ring-red-200 active:bg-red-900 disabled:cursor-not-allowed disabled:opacity-60"
+            className="flex w-full items-center justify-center rounded-xl bg-violet-700 py-3 text-sm font-semibold text-white shadow-lg shadow-violet-700/20 transition hover:bg-violet-800 focus:outline-none focus:ring-2 focus:ring-violet-200 active:bg-violet-900 disabled:cursor-not-allowed disabled:opacity-60"
           >
             {loading ? (
               <>
