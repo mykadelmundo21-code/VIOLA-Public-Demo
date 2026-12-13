@@ -10,32 +10,42 @@ class UserSeeder extends Seeder
 {
     public function run(): void
     {
-        $email = config('demo.guidance_email');
-        $password = config('demo.guidance_password');
+        $accounts = [
+            'guidance' => 'Guidance Administrator',
+            'teacher' => 'Demo Teacher',
+            'parent' => 'Demo Parent',
+        ];
 
-        if ($email === null && $password === null) {
-            return;
-        }
+        foreach ($accounts as $role => $name) {
+            $email = config("demo.accounts.{$role}.email");
+            $password = config("demo.accounts.{$role}.password");
 
-        if (
-            ! is_string($email)
-            || filter_var(trim($email), FILTER_VALIDATE_EMAIL) === false
-            || ! is_string($password)
-            || trim($password) === ''
-        ) {
-            throw new RuntimeException(
-                'DEMO_GUIDANCE_EMAIL and DEMO_GUIDANCE_PASSWORD must both be valid and non-empty to seed the demo Guidance account.'
+            if (blank($email) && blank($password)) {
+                continue;
+            }
+
+            if (
+                ! is_string($email)
+                || filter_var(trim($email), FILTER_VALIDATE_EMAIL) === false
+                || ! is_string($password)
+                || trim($password) === ''
+            ) {
+                $environmentPrefix = 'DEMO_'.strtoupper($role);
+
+                throw new RuntimeException(
+                    "{$environmentPrefix}_EMAIL and {$environmentPrefix}_PASSWORD must both be valid and non-empty to seed the demo {$role} account."
+                );
+            }
+
+            User::firstOrCreate(
+                ['email' => strtolower(trim($email))],
+                [
+                    'name' => $name,
+                    'password' => $password,
+                    'role' => $role,
+                    'email_verified_at' => now(),
+                ]
             );
         }
-
-        User::firstOrCreate(
-            ['email' => strtolower(trim($email))],
-            [
-                'name' => 'Guidance Administrator',
-                'password' => $password,
-                'role' => 'guidance',
-                'email_verified_at' => now(),
-            ]
-        );
     }
 }

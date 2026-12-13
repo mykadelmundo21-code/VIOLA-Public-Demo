@@ -19,12 +19,13 @@ records through factories.
 The first administrator is provisioned directly on the server via the dedicated
 Artisan CLI command: `php artisan make:admin`.
 
-For an intentional public portfolio demo only, set both `DEMO_GUIDANCE_EMAIL`
-and `DEMO_GUIDANCE_PASSWORD` in the Render service environment. Container
-startup then creates that Guidance account if it does not already exist. Anyone
-who can see the published credentials can use this account, so only expose it
-with non-sensitive sample data. The seed does not reset an existing account's
-password on later deploys.
+For an intentional public portfolio demo only, set both email and password
+variables for each demo role (`DEMO_GUIDANCE_*`, `DEMO_TEACHER_*`, and
+`DEMO_PARENT_*`) in the Render service environment. Container startup creates
+the configured accounts if they do not already exist. Anyone who can see the
+published credentials can use these accounts, so only expose them with
+non-sensitive sample data. The seed does not reset existing account passwords
+on later deploys.
 
 --------------------------------------------------------------------------------
 2. PREREQUISITES
@@ -88,7 +89,8 @@ What this does:
   1. Creates all database tables (`users`, `students`, `violations`, etc.).
   2. Runs `ViolationListSeeder` to populate standard violation categories
      (Bullying, Cutting Classes, Profanity, Deadly Weapons, etc.).
-  3. Does not create sample user or student records.
+  3. Does not create sample user or student records unless the optional public
+     demo account variables are configured.
 
 --------------------------------------------------------------------------------
 4. STEP 2: CREATE THE INITIAL ADMINISTRATOR ACCOUNT
