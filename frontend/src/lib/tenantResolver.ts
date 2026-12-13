@@ -1,10 +1,10 @@
-import { TENANT_REGISTRY, DEFAULT_BRANDING, type TenantBranding } from "../config/tenants";
+import { DEFAULT_BRANDING, type TenantBranding } from "../config/tenants";
 
 /**
  * Extracts the tenant slug from the window location hostname.
  * Examples:
- * - sshs.viola.com -> sshs
- * - sshs.localhost:5173 -> sshs
+ * - demo.viola.com -> demo
+ * - demo.localhost:5173 -> demo
  * - localhost / 127.0.0.1 -> default
  */
 export function getTenantSlugFromHostname(
@@ -34,5 +34,5 @@ export function getTenantSlugFromHostname(
 
 export function getCurrentTenantBranding(): TenantBranding {
   const slug = getTenantSlugFromHostname();
-  return TENANT_REGISTRY[slug] || { ...DEFAULT_BRANDING, id: slug };
+  return { ...DEFAULT_BRANDING, id: slug };
 }

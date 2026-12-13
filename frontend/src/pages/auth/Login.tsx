@@ -1,6 +1,5 @@
 import { useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { useTenantBranding } from "../../context/TenantContext";
 import BrandIdentity from "../../components/BrandIdentity";
 
 type LoginResponse = {
@@ -20,7 +19,6 @@ type LoginResponse = {
 import { API_URL } from "../../config/api";
 
 export default function Login() {
-  const branding = useTenantBranding();
   const navigate = useNavigate();
 
   const [email, setEmail] = useState("");
@@ -224,10 +222,6 @@ export default function Login() {
             <h1 className="relative z-10 text-4xl font-bold tracking-tight sm:text-5xl">
               VIOLA
             </h1>
-
-            <p className="relative z-10 mt-2 text-xs font-semibold uppercase tracking-[0.14em] text-violet-200 sm:text-sm">
-              {branding.name.replace(" Guidance Portal", "")}
-            </p>
 
             <p className="relative z-10 mt-3 text-base font-medium leading-relaxed text-violet-100 sm:text-lg">
               An Intelligent Student
