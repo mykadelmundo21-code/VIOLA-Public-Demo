@@ -19,6 +19,13 @@ records through factories.
 The first administrator is provisioned directly on the server via the dedicated
 Artisan CLI command: `php artisan make:admin`.
 
+For an intentional public portfolio demo only, set both `DEMO_GUIDANCE_EMAIL`
+and `DEMO_GUIDANCE_PASSWORD` in the Render service environment. Container
+startup then creates that Guidance account if it does not already exist. Anyone
+who can see the published credentials can use this account, so only expose it
+with non-sensitive sample data. The seed does not reset an existing account's
+password on later deploys.
+
 --------------------------------------------------------------------------------
 2. PREREQUISITES
 --------------------------------------------------------------------------------
