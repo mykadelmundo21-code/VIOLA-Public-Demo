@@ -1,0 +1,12 @@
+.git
+.gitignore
+.dockerignore
+Dockerfile
+frontend
+**/node_modules
+**/vendor
+**/.env
+**/.env.*
+!**/.env.example
+**/*.zip
+**/.phpunit.result.cache
